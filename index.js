@@ -1665,8 +1665,9 @@ export function apply(ctx, config = {}) {
     const definition = resolved.definition
     const level = definition?.level ?? resolved.level
     if (level === 'full') return ''
+    const minimumAccess = '不要为探索、图方便或预备以后可能用到的内容去访问其他目录或申请权限。先用现有上下文、已允许的路径和不需要文件访问的方式完成任务；只有用户明确交付的目标无法在现有权限内完成时，才说明必须访问的具体路径、需要读取还是修改，以及为什么不可替代。只请求本次所需的最小权限；能仅一次就不建议长期授权。用户拒绝后，不要重复申请或换工具绕过。'
     if (level === 'none') {
-      return '当前访问权限：无权限。任何文件的读取与修改都会被拒绝，工作区内的文件也不例外；不要尝试读取或写入文件，应请用户在权限选择中切换级别。'
+      return `当前访问权限：无权限。除用户手动添加的读白名单外，不要读取文件；不要修改文件。不要用工具调用探测权限。${minimumAccess}若目标确实需要当前档位禁止的操作，请先说明阻塞，由用户决定是否调整权限。`
     }
     let rows = []
     try {
@@ -1691,6 +1692,8 @@ export function apply(ctx, config = {}) {
     const asks = readScope === 'workspace' || writeScope === 'workspace'
     return [
       `当前访问权限：${definition?.label ?? resolved.key}。${readText}${writeText}`,
+      (readScope === 'workspace' && writeScope === 'workspace') || writeScope === 'none' ? minimumAccess : '',
+      writeScope === 'none' ? '即使某路径可读取，也不要读取与当前目标无关的内容；不要尝试写入或用工具调用触发写权限请求。确实需要修改时，说明原因，由用户决定是否调整档位。' : '',
       asks ? (granted.length === 0 ? '本对话尚未授予任何额外路径。' : `本对话已授予的额外路径：${briefList(granted)}。`) : '',
       asks ? '读取与修改分开授权：越界操作会暂停并向用户弹出授权页，用户可选择“不允许”“仅一次”或“该对话中总是允许这个目录”（记入额外路径列表，可随时撤销）。' : '',
       asks ? '写权限包含读权限：授权修改一个目录后，读取该目录里的文件不再单独询问。' : '',

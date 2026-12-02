@@ -7,7 +7,8 @@
 |------|------|------|
 | [0001](0001-take-over-permission-seat.md) | 接管宿主权限控件座位（`priority: -1`），不新增第二个控件 | 生效 |
 | [0002](0002-paths-not-heuristics.md) | 按真实路径判定，不用命令形态启发式 | 生效 |
-| [0003](0003-conversation-scoped-grants.md) | 授权是对话内内存态，不落日志、不跨重启 | 生效 |
+| [0003](0003-conversation-scoped-grants.md) | 授权仅在对话内存中保留 | 已被 0007 取代 |
 | [0004](0004-per-path-authorization.md) | 「总是」记本次请求的路径（目录覆盖其下），不记“族”级布尔 | 生效 |
 | [0005](0005-temp-area-inside.md) | `/tmp` 与 `os.tmpdir()` 视为内部区域 | 生效 |
 | [0006](0006-preset-table-replaced.md) | 预设表整体替换而非合并，级别表用 `preset` 双向绑定 | 生效 |
+| [0007](0007-protected-grant-storage.md) | 授权默认留在内存，可选受保护的宿主存储 | 生效 |

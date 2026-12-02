@@ -547,6 +547,31 @@ dialogAnswer = '不允许'
 
 const section = handlers.get('agent/created')
 check('plugin subscribes to agent/created', typeof section, 'function')
+let permissionPrompt
+section({ agent: { session, ctx: {
+  effect: (register) => register(),
+  systemPrompt: { section: ({ text }) => { permissionPrompt = text; return () => {} } },
+} } })
+const previousPreset = currentPreset
+try {
+  for (const preset of ['no-access', 'workspace-access', 'read-only']) {
+    currentPreset = preset
+    const text = permissionPrompt()
+    check(`${preset} prioritizes existing access`, text.includes('先用现有上下文、已允许的路径'), true)
+    check(`${preset} requires a task necessity and the smallest request`, /目标无法在现有权限内完成.*具体路径.*最小权限/.test(text), true)
+    check(`${preset} forbids retrying or bypassing a refusal`, text.includes('不要重复申请或换工具绕过'), true)
+  }
+  currentPreset = 'no-access'
+  check('no-access prompt forbids probing rather than inviting an upgrade', permissionPrompt().includes('不要用工具调用探测权限'), true)
+  currentPreset = 'read-only'
+  check('read-only prompt forbids triggering write approval', permissionPrompt().includes('不要尝试写入或用工具调用触发写权限请求'), true)
+  currentPreset = 'workspace-write'
+  check('workspace-write prompt does not add the restricted-tier guidance', permissionPrompt().includes('最小权限'), false)
+  currentPreset = 'danger-full-access'
+  check('full-access still contributes no restriction text', permissionPrompt(), '')
+} finally {
+  currentPreset = previousPreset
+}
 
 /* ------------------------------------------- typed path recognition --- */
 
