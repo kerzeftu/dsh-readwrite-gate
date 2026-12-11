@@ -44,7 +44,9 @@ CI 的 `grant-storage` 任务为 Linux、Windows 和 macOS 分别运行这三个
 
 `check-gate.mjs` 会打印总断言数。`check-visual.mjs` / `check-locale.mjs` / `check-seat.mjs`
 支持 `AP_CLIENT=<file>` 指定被测客户端文件，负向对照靠它；`check-seat.mjs` 用 `AP_DSH_DIR` 指向要对照的
-DSH checkout（默认 `~/.dsh-versions/0.2.1-alpha.1`）。夹具目录 `test/fixtures/` 由用例自建，已进 `.gitignore`。
+DSH checkout（未指定时取已安装版本中最新的一处，优先 `0.2.2-rc.5`）。该套件从宿主包里读字形表与 slot 规则：
+`0.2.2-rc.5` 把 slot 核心编译进了 `dsh-web-frontend` 的 dist，解析不到 `dsh-client-ui-slots` 时要改读前端包，
+不能因此跳过宿主契约断言。夹具目录 `test/fixtures/` 由用例自建，已进 `.gitignore`。
 
 ## 加断言的规矩
 
@@ -67,6 +69,8 @@ DSH checkout（默认 `~/.dsh-versions/0.2.1-alpha.1`）。夹具目录 `test/fi
 | 删掉 resize 清理 | 1 FAIL |
 | `insideTempArea` 恒 false | 7 FAIL |
 | 两档图标换回 | 2 FAIL |
+| 去掉 `priority: -1`（经 `AP_CLIENT` 换入副本） | 11 FAIL |
+| 去掉控件的注入面守卫 | `TypeError: props.usePermissionCatalog is not a function` |
 
 ## 已知覆盖缺口
 

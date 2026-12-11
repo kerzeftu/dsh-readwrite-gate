@@ -10,12 +10,16 @@
 | 改了 `index.js`/预设表，行为没变 | 宿主半只在启动时加载 | 重启 Harness（端口上的 pid + cmdline 确认后再杀） |
 | 预设名字还是旧的 | profile 自己的 `cordis.patch.yml` 里有一段 `- id: permission` 遮蔽了 bundle 的预设表 | `dsh --profile <p> --dump-config | grep 工作区内`，两处同步或删掉 profile 里那段 |
 | 插件整个不加载 | 在 `link:` 目录里跑过 `npm pack`，profile 依赖被改成 `file:….tgz` 且 bundle 被踢出列表 | 改回 `link:` 依赖并恢复 `dsh.profile.bundles` |
+| 日志出现 `permission: composed sandbox and approval defaults match no preset` | `0.2.2-rc.5` 把 `DSH_PERMISSION_MODE` 兜底改成 `danger-full-access`，补丁里的审批表达式还按旧兜底推导，组合出的沙箱/审批与任何预设都不匹配 | 让“完全访问”的审批表达式与宿主同源（`(process.env.DSH_PERMISSION_MODE ?? 'danger-full-access') === 'danger-full-access' ? 'never' : 'ask'`）；改完重启 |
+| `npm install` 在 profile 里报 `ERESOLVE` | 其他插件固定了不同版本的 `@deepseek-ai/*` peer | 与本次改动无关；用 `rsync -a --exclude .git --exclude node_modules` 覆盖 `node_modules/dsh-readwrite-gate/`，再核对三个运行文件的 md5 |
 
 ## 界面问题
 
 | 现象 | 原因 | 处理 |
 |------|------|------|
 | 权限控件还是宿主原版（三档、没图标） | 座位接管失败：`conversation.input.permission` 是 `single`，同优先级注册会抛错并被 inject 延迟路径吞掉 | 确认注册用 `priority: -1`；`check-seat.mjs` 锁着这条 |
+| 权限控件的位置一片空白 | 渲染期抛异常被 slot 的 error boundary 静默卸载（注册成功 ≠ 渲染成功） | 1.5.2 起会显示「权限控件不可用（缺少 …）」并点名缺的注入契约；按提示补 `inject`/`hooks` |
+| 显示「权限未就绪」 | 会话还没发布 `permissions` 投影，常见于宿主半没激活（依赖服务缺失或预设表构造失败） | 先用 `--dump-config` + 隔离端口冷启动看激活错误；见[维护核对表](maintenance.md) |
 | 加号菜单点开是空的 / 打不开 | `commandUi.register` 的 `available()` 抛错，或入口名与宿主命令重名（必须 ASCII 且唯一） | `available()` 里 try/catch；入口名用 `extra-readable-files` |
 | 菜单底色发灰 | 用了 `--dsw-alias-bg-overlay`（浅色 `#e9ecf2`） | 用 `--dsw-menu-surface-fill` + `--dsw-menu-backdrop-filter` |
 | 某一行的颜色是白的（深色主题） | `var(--ap-level-*, #hex)` 里的变量“定义了但值非法”，整条声明失效 → 继承近白色 | 检查 `PALETTE_CSS` 注入的变量值；用 `getComputedStyle` 读实际颜色确认 |

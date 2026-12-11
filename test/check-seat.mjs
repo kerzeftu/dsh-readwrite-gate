@@ -26,9 +26,37 @@ const check = (l, ok, extra = '') => { if (ok) say('ok   ' + l); else { failures
 
 const REPO = fileURLToPath(new URL('..', import.meta.url))
 const PLUGIN = process.env.AP_CLIENT ?? `${REPO}/client.js`
-/** A DSH checkout to compare the seat contract against; optional. */
-const DSH = process.env.AP_DSH_DIR ?? join(homedir(), '.dsh-versions', '0.2.1-alpha.1')
-const HOST_PRESETS = join(DSH, 'node_modules/@deepseek-ai/dsh-client-ui-permission-presets/lib/client.js')
+/**
+ * A DSH checkout to compare the seat contract against; optional. Newest first:
+ * the suite must not pin a release the plugin no longer targets.
+ */
+const DSH = process.env.AP_DSH_DIR ?? ['0.2.2-rc.5', '0.2.1-alpha.1']
+  .map((version) => join(homedir(), '.dsh-versions', version))
+  .find((dir) => fs.existsSync(dir)) ?? join(homedir(), '.dsh-versions', '0.2.2-rc.5')
+/**
+ * Resolve one host package's shipped client file. npm layouts link packages
+ * straight into `node_modules/@deepseek-ai/`; pnpm layouts (what the DSH
+ * checkouts use) keep the real tree under `node_modules/.pnpm/`, so the plain
+ * path does not exist there and a missing file must not be read as "the
+ * contract changed".
+ * @param pkg - package name under the `@deepseek-ai` scope.
+ * @param rest - path inside the package.
+ * @returns the file contents, or undefined when this checkout has no such file.
+ */
+const hostFile = (pkg, rest) => {
+  const direct = join(DSH, 'node_modules/@deepseek-ai', pkg, rest)
+  if (fs.existsSync(direct)) return direct
+  const store = join(DSH, 'node_modules/.pnpm')
+  if (!fs.existsSync(store)) return undefined
+  const prefix = `@deepseek-ai+${pkg}@`
+  for (const entry of fs.readdirSync(store)) {
+    if (!entry.startsWith(prefix)) continue
+    const candidate = join(store, entry, 'node_modules/@deepseek-ai', pkg, rest)
+    if (fs.existsSync(candidate)) return candidate
+  }
+  return undefined
+}
+const HOST_PRESETS = hostFile('dsh-client-ui-permission-presets', 'lib/client.js')
 const src = fs.readFileSync(PLUGIN, 'utf8')
 
 /* ------------------------------------------------------------------ *
@@ -180,15 +208,25 @@ const isMine = (entry) => entry.component !== shipped && typeof entry.component 
 }
 
 /* ---- the host contract this fix depends on ---- */
-if (!fs.existsSync(HOST_PRESETS)) {
+if (HOST_PRESETS === undefined) {
   say('skip host preset contract (no DSH checkout at ' + DSH + ')')
 } else {
   const host = fs.readFileSync(HOST_PRESETS, 'utf8')
-  const from = host.indexOf('const permissionGlyphs = new Map([')
-  const table = host.slice(from, host.indexOf(']);', from) + 2)
-  check('host glyph table is hard-coded to exactly the 3 shipped presets', (table.match(/PermissionIcon\w+/g) ?? []).length === 3, table.slice(0, 120))
+  // The shipped file is minified on 0.2.2-rc.5 and pretty-printed on 0.2.1, so
+  // every pattern here is whitespace-tolerant.
+  const start = host.search(/permissionGlyphs\s*=\s*new Map\(\[/)
+  const table = start < 0 ? '' : host.slice(start, host.indexOf('])', start) + 2)
+  // 0.2.1 ships three glyphs; 0.2.2-rc.5 adds the experimental `auto` preset and
+  // a fourth. What must never change is that neither of our two presets has one
+  // — that is the whole reason the seat is taken over.
+  const glyphs = table.match(/PermissionIcon\w+/g) ?? []
+  const expectsAuto = /AUTO_REVIEW_PRESET|PermissionIconAutoReviewRegular/.test(host)
+  check('host glyph table covers only its own presets', expectsAuto ? glyphs.length === 4 : glyphs.length === 3, `${glyphs.length}: ${table.slice(0, 120)}`)
   check('host glyph table has no entry for our two added presets', table !== '' && !table.includes('workspace-access') && !table.includes('no-access'))
-  check('host documents that names outside the design set get none', host.includes('host-configured names outside the design set get none'))
+  check('the shipped control renders no glyph outside that table', /permissionGlyphs\s*\.\s*get\(/.test(host))
+  if (host.includes('host-configured names outside the design set get none')) {
+    check('host documents that names outside the design set get none', true)
+  }
   const registration = host.slice(host.indexOf('conversation.input.permission"'), host.indexOf('PermissionSelect)'))
   check('the shipped registration passes no priority (so it is priority 0)', !/priority\s*:/.test(registration))
   check('our registration passes an explicit negative priority', /name: 'conversation\.input\.permission',\s*\n\s*priority: -1,/.test(src))
@@ -196,13 +234,28 @@ if (!fs.existsSync(HOST_PRESETS)) {
 
 /* ---- the contract we rely on is the one the host actually implements ---- */
 {
-  const coreFile = join(DSH, 'node_modules/@deepseek-ai/dsh-client-ui-slots/lib/index.js')
-  if (!fs.existsSync(coreFile)) {
+  const coreFile = hostFile('dsh-client-ui-slots', 'lib/index.js')
+  // 0.2.2-rc.5 compiles the slot core into the Web frontend instead of shipping
+  // it as its own package: read the dist asset there before giving up.
+  const frontendDir = join(DSH, 'node_modules/.pnpm')
+  let bundlePath
+  if (coreFile === undefined && fs.existsSync(frontendDir)) {
+    for (const entry of fs.readdirSync(frontendDir)) {
+      if (!entry.startsWith('@deepseek-ai+dsh-web-frontend@')) continue
+      const assets = join(frontendDir, entry, 'node_modules/@deepseek-ai/dsh-web-frontend/dist/assets')
+      if (!fs.existsSync(assets)) continue
+      const hit = fs.readdirSync(assets).find((name) => name.startsWith('index-') && name.endsWith('.js') && !name.endsWith('.map'))
+      if (hit !== undefined) { bundlePath = join(assets, hit); break }
+    }
+  }
+  const source = coreFile !== undefined ? coreFile : bundlePath
+  if (source === undefined) {
     say('skip host core contract (no DSH checkout at ' + DSH + ')')
   } else {
-  const coreLib = fs.readFileSync(coreFile, 'utf8')
-  check('host core rejects a same-priority single-seat registration', /case "single": \{[\s\S]{0,260}already has a registration/.test(coreLib))
-  check('host core renders the lowest priority', /lowest renders/.test(coreLib) && /\(a, b\) => \(a\.options\.priority \?\? 0\) - \(b\.options\.priority \?\? 0\)/.test(coreLib))
+  const coreLib = fs.readFileSync(source, 'utf8')
+  check('host core rejects a same-priority single-seat registration', /case\s*"single"\s*:\s*\{[\s\S]{0,320}already has a registration/.test(coreLib))
+  const ascending = /\(\s*\w+\s*,\s*\w+\s*\)\s*=>\s*\(\s*\w+\.options\.priority\s*\?\?\s*0\s*\)\s*-\s*\(\s*\w+\.options\.priority\s*\?\?\s*0\s*\)/.test(coreLib)
+  check('host core renders the lowest priority', coreLib.includes('lowest renders') && ascending)
   }
 }
 

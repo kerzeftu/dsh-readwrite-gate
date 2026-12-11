@@ -56,7 +56,7 @@
 | `0.2.1-alpha.1` | 仍受支持，已验证加载、文件访问及授权流程 |
 | `0.2.2-rc.3` | 已验证配置组合与启动，未进行同等范围的行为验证 |
 
-其他版本请先在独立 profile 中验证加载和授权行为，排查方法见[故障排查](docs/troubleshooting.md)。
+其他版本请先在独立 profile 中验证加载和授权行为，核对表见[维护与版本适配](docs/maintenance.md)，症状见[故障排查](docs/troubleshooting.md)。
 
 ## 命令
 
