@@ -142,6 +142,31 @@ for (const mode of MODES) {
   check(`${mode}: rows carry no raw key names`, rows.every((r) => texts(r).every((s) => !/^[a-zA-Z][A-Za-z0-9.]*$/.test(s))), JSON.stringify(texts(rows[0])))
 }
 
+// The slot runtime is this bundle's only untyped seam. A Host that stops
+// injecting one prop used to leave the seat silently empty, which reads exactly
+// like "the plugin broke"; both degraded states must name themselves.
+{
+  slots.length = 0; cursor = 0; effects.length = 0
+  const injected = permissionSeat.options.inject('s1')
+  const broken = permissionSeat.component({
+    sessionId: 's1', locked: false, t: (k) => zh[k] ?? k,
+    useProjection: () => ({ currentValue: 'read-only' }),
+    ...injected,
+  })
+  check('a Host that stops injecting the catalog hook names the missing contract',
+    texts(broken).some((line) => line.includes('usePermissionCatalog')), JSON.stringify(texts(broken)))
+
+  slots.length = 0; cursor = 0; effects.length = 0
+  const pending = permissionSeat.component({
+    sessionId: 's1', locked: false, t: (k) => zh[k] ?? k,
+    useProjection: () => undefined,
+    usePermissionCatalog: () => null,
+    ...injected,
+  })
+  check('a session without the projection renders the pending placeholder',
+    texts(pending).includes(zh.pending), JSON.stringify(texts(pending)))
+}
+
 check('the five levels use five different accents', new Set(Object.values(seen).map((s) => s.accent)).size === MODES.length, JSON.stringify(Object.entries(seen).map(([k, v]) => [k, v.accent])))
 check('the five levels use five different symbols', new Set(Object.values(seen).map((s) => s.symbol)).size === MODES.length)
 check('every mode shares one geometry', new Set(triggerGeometries).size === 1, JSON.stringify([...new Set(triggerGeometries)]))
@@ -269,9 +294,9 @@ check('the dialog fades in like the shipped modal', /\.ap-dialog-card,\.ap-dialo
 // injected, a late answer must not overwrite a newer list, and the resize
 // listener must be removable.
 const permissionControlAt = src.indexOf('function PermissionControl(props)')
-const guardAt = src.indexOf('if (currentValue === undefined) return null', permissionControlAt)
+const guardAt = src.indexOf('if (currentValue === undefined) {', permissionControlAt)
 const modalEffectAt = src.indexOf('}, [confirming])', permissionControlAt)
-check('the early return sits after the last hook', guardAt > 0 && modalEffectAt > 0 && guardAt > modalEffectAt, `guard@${guardAt} effect@${modalEffectAt}`)
+check('the not-ready placeholder sits after the last hook', guardAt > 0 && modalEffectAt > 0 && guardAt > modalEffectAt, `guard@${guardAt} effect@${modalEffectAt}`)
 check('the menu entry injects the sessions service it reads', /inject: \[[^\]]*'sessions'/.test(src))
 check('the allow list refresh ignores a stale answer', /refreshTicket/.test(src) && /ticket !== refreshTicket\.current/.test(src))
 check('the directory listing ignores a stale answer', /listingTicket/.test(src) && /ticket !== listingTicket\.current/.test(src))

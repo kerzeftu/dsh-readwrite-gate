@@ -257,6 +257,7 @@ window.__ModuleLoader__.load({
 
     const zh = {
       label: '访问权限',
+      pending: '权限未就绪',
       glyph: '权限图标',
       'full.label': '完全访问',
       'full.description': '可读取和修改任意路径的文件。',
@@ -321,6 +322,7 @@ window.__ModuleLoader__.load({
 
     const en = {
       label: 'Access',
+      pending: 'Permission unavailable',
       glyph: 'Access icon',
       'full.label': 'Full access',
       'full.description': 'View and modify files anywhere.',
@@ -1217,6 +1219,20 @@ window.__ModuleLoader__.load({
      * @returns The control, or null when no permission capability is composed.
      */
     function PermissionControl(props) {
+      // Diagnostic + graceful degradation: the slot runtime is the one part of
+      // this plugin the bundle cannot type-check, so a prop that a newer Host no
+      // longer injects used to surface as a silently empty seat. Detect it before
+      // any hook runs (the branch is stable, so hook order never changes) and say
+      // which contract went missing instead of rendering nothing.
+      const missing = ['useProjection', 'usePermissionCatalog'].filter((name) => typeof props[name] !== 'function')
+      if (missing.length > 0) {
+        return h('span', {
+          role: 'status',
+          title: `readwrite-gate: the Host did not inject ${missing.join(', ')}`,
+          style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 11, lineHeight: '20px', padding: '0 6px' },
+        }, `权限控件不可用（缺少 ${missing.join('、')}）`)
+      }
+      if (typeof props.t !== 'function') props = Object.assign({}, props, { t: (key) => key })
       const selection = props.useProjection('permissions')
       const catalog = props.usePermissionCatalog((state) => state)
       const [open, setOpen] = React.useState(false)
@@ -1502,7 +1518,16 @@ window.__ModuleLoader__.load({
       // nothing while the session's permission capability is present. Only a
       // session that genuinely has no permission projection hides the seat; an
       // unsettled catalog read falls back to the built-in table above.
-      if (currentValue === undefined) return null
+      // Still render a disabled placeholder: an empty seat is indistinguishable
+      // from "this build broke", which is what a Host upgrade that stops
+      // publishing the projection would look like.
+      if (currentValue === undefined) {
+        return h('span', {
+          role: 'status',
+          title: 'readwrite-gate: the session publishes no permission projection',
+          style: { color: 'var(--dsw-alias-label-tertiary)', fontSize: 11, lineHeight: '20px', padding: '0 6px' },
+        }, props.t('pending'))
+      }
 
       const closeConfirmation = () => {
         setAcknowledged(false)

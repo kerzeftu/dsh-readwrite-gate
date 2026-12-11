@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+## 1.5.2 — 2026-12-11
+
+### Fixed
+- 修复 `0.2.2-rc.5` 下 composer 里权限控件整个消失的问题：控件的两个注入钩子（`useProjection`、`usePermissionCatalog`）缺少任一个时，旧代码在渲染期抛 `TypeError`，被 slot 的 error boundary 静默吞掉，座位变成空白。现在先检查注入面，缺失时渲染一行红色提示并点名缺的是哪个契约，不再空着。
+- 会话尚未发布 `permissions` 投影时不再直接返回 `null`，改渲染“权限未就绪”占位（`pending`），把“暂时没有投影”和“插件坏了”区分开。
+
 ## 1.5.1 — 2026-12-11
 
 ### Added
