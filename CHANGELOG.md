@@ -4,6 +4,24 @@
 
 ## Unreleased
 
+## 1.5.1 — 2026-12-11
+
+### Added
+- 适配 DSH `0.2.2-rc.5`：选择器新增宿主自带的“自动审查”（`auto`）与“自定义”（`custom`）两档。`auto` 映射到完全访问（预设表里它本就是“无沙箱 + 同模型审查”，审批仍为每次确认），并配 EXP 徽标与独立的风险确认文案；`custom` 不在级别表中，一律 fail-closed 拒绝，并在拒绝文案与 `/access-allow list` 里说明“未映射”。
+- 新增 `presetLevels.auto: full-access` 配置项，部署者可用它改变自动审查档的映射；`custom` 故意保持未映射。
+
+### Changed
+- `/access-allow list` 的状态行与拒绝原因补上未映射说明，便于用户看出“我选的档位插件不认识”。
+- 自测套件可用 `AP_DSH_DIR` 指定被测 DSH 目录（默认 `0.2.2-rc.5`）；`check-seat.mjs` 按 pnpm 布局解析宿主包，字形表断言改为按宿主实况（rc.5 为 4 项、含 `auto`）判定。
+- README 兼容表把 `0.2.2-rc.5` 列为主力验证版本，`0.2.1-alpha.1` 标注为仍受支持。
+
+### Fixed
+- 修复在 `0.2.2-rc.5` 下无法启动的核心问题：`0.2.2-rc.5` 把 `DSH_PERMISSION_MODE` 的兜底值改为 `danger-full-access`（审批 `never`），而补丁里的“完全访问”仍按旧兜底 `workspace-write` 推导审批；组合出的沙箱/审批与任何预设都不匹配，`dsh-permission-presets` 直接拒绝构造（日志：`permission: composed sandbox and approval defaults match no preset`），权限服务与本插件都不激活。现在补丁的审批表达式与部署侧同一兜底，未设环境变量时正确推导为“完全访问”。
+- 修复三处先于本次适配就存在的测试陈旧失败：`check-seat.mjs` 写死旧座位 id `access-permission-files` 与旧宿主路径（现为 `readwrite-gate-files`、按版本解析）；`check-visual.mjs` 写死旧 palette id；`check-gate.mjs` 的子会话缺 `origin: 'subagent'`，导致“委派继承父授权”用例长期红。
+- 修复 `levelStatus` 在未映射预设下先命中 `no-access` 名称、看不到“未映射”提示的问题。
+
+## 1.5.0 — 2026-12-02
+
 ### Added
 - 新增按原对话持久化长期授权、手动白名单和撤销的选项。默认仍使用内存；只有部署者确认 Harness 后端受保护后才启用。拒绝和“仅一次”不保存。
 - 新增 Linux、Windows、macOS 的存储兼容性测试，覆盖三个 DSH 版本及独立进程重启后的恢复与撤销。

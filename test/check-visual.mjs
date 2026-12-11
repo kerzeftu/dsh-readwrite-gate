@@ -134,7 +134,9 @@ for (const mode of MODES) {
   const opened = permissionSeat.component(props)
   const rows = walk(opened).filter((n) => n.props.role === 'menuitemradio')
   check(`${mode}: the menu lists every level`, rows.length === MODES.length, `rows=${rows.length}`)
-  const colors = rows.map((r) => walk(r).find((n) => typeof n.props?.children === 'string' && n.props.children.length > 0)?.props?.style?.color)
+  // The row's accent sits on the label span (13px/500); the description line
+  // below it is dimmed, so the first string child is not a reliable anchor.
+  const colors = rows.map((r) => walk(r).find((n) => n.props?.style?.fontWeight === 500)?.props?.style?.color)
   rowColors.push(colors)
   check(`${mode}: every row carries one symbol`, rows.every((r) => walk(r).some((n) => n.type === 'svg')))
   check(`${mode}: rows carry no raw key names`, rows.every((r) => texts(r).every((s) => !/^[a-zA-Z][A-Za-z0-9.]*$/.test(s))), JSON.stringify(texts(rows[0])))

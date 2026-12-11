@@ -61,6 +61,8 @@ for (let i = levelsHead + 1; i < ymlLines.length; i += 1) {
 const defaultLevel = /^ {8}defaultLevel: (.+)$/m.exec(yml)?.[1].trim()
 const treatReadOnly = /^ {8}treatReadOnlyAsNoAccess: (.+)$/m.exec(yml)?.[1].trim()
 const opaquePolicy = /^ {8}opaquePolicy: (.+)$/m.exec(yml)?.[1].trim()
+const presetBlock = /^ {8}presetLevels:\n((?: {10}[^\n]*\n)+)/m.exec(yml)?.[1] ?? ''
+const presetLevels = Object.fromEntries([...presetBlock.matchAll(/^ {10}([\w-]+): (.+)$/gm)].map((m) => [m[1], m[2].trim()]))
 
 check('yml lists five levels', Object.keys(levels).length, 5)
 check('yml defaultLevel', defaultLevel, 'no-access')
@@ -76,6 +78,12 @@ for (const [key, entry] of Object.entries(levels)) {
   if (entry.preset === undefined) continue
   check(`yml preset ${key} is declared in the preset table`, yml.includes(`      ${entry.preset}:`), true)
 }
+// 0.2.2-rc.5 ships a reserved `auto` preset (experimental auto review) and
+// derives `custom` when its knobs match nothing. `auto` runs without a sandbox,
+// so the ladder maps it to full access; `custom` stays unmapped and therefore
+// grants nothing.
+check('yml maps the reserved auto preset to full access', presetLevels.auto, 'full-access')
+check('yml leaves the derived custom state unmapped', Object.hasOwn(presetLevels, 'custom'), false)
 check(
   'yml workspace-access sandbox is workspace-write',
   /^ {6}workspace-access:\n {8}sandbox: (.+)$/m.exec(yml)?.[1].trim(),
@@ -115,7 +123,7 @@ const ctx = {
 
 // The raw row configuration is handed to `apply` exactly as the host would, so
 // the plugin's own normalization runs too.
-apply(ctx, { levels, defaultLevel, treatReadOnlyAsNoAccess: treatReadOnly === 'true', opaquePolicy })
+apply(ctx, { levels, presetLevels, defaultLevel, treatReadOnlyAsNoAccess: treatReadOnly === 'true', opaquePolicy })
 const gate = handlers.get('tools/pre-execute')
 if (gate === undefined) throw new Error('plugin registered no tools/pre-execute handler')
 const next = async () => ({ kind: 'allow', via: 'next' })
@@ -800,6 +808,30 @@ const narrowed = await (async () => {
   }
 })()
 check('an answer under a narrowed level is refused', narrowed, 'deny')
+
+// ---- the two reserved presets of DSH 0.2.2-rc.5 -------------------------
+// `auto` is the host's own "run without a sandbox after a same-model review"
+// mode: the plugin must not turn it into a denial, or switching to it would
+// leave a session unable to read anything.
+{
+  const autoRead = await run('auto', ...read(OTHER_OUTSIDE))
+  check('auto admits an outside read without asking', [autoRead?.kind, askCount], ['allow', 0])
+  const autoWrite = await run('auto', 'write', { file_path: OTHER_OUTSIDE, content: 'x' })
+  check('auto admits an outside write without asking', [autoWrite?.kind, askCount], ['allow', 0])
+}
+
+// `custom` is the state the host derives when the knobs belong to no preset.
+// It has no level, so the gate must refuse rather than fall through.
+{
+  const custom = await run('custom', ...read(`${ROOT}/inside.txt`))
+  check('custom refuses a workspace read', [custom?.kind, askCount], ['deny', 0])
+  check('the refusal says the preset is unmapped', String(custom?.reason ?? '').includes('没有映射到本插件的级别'), true)
+  check('the refusal names the preset', String(custom?.reason ?? '').includes('“custom”'), true)
+  currentPreset = 'custom'
+  const status = invoke('list')?.text ?? ''
+  check('the status line reports the unmapped preset', status.includes('未映射'), true)
+  currentPreset = 'workspace-access'
+}
 
 console.log(failures === 0 ? `ALL PASS (${checks} checks)` : `${failures}/${checks} FAILED`)
 process.exit(failures === 0 ? 0 : 1)

@@ -73,6 +73,26 @@ window.__ModuleLoader__.load({
         accent: 'var(--dsw-alias-state-error-primary)',
         note: '任意路径可查看可修改，不再询问',
       },
+      // The Host's reserved `auto` preset (experimental auto review) exists only
+      // while that integration is live. It runs without a sandbox after a
+      // same-model review of every call, so the plugin grants it the same
+      // unrestricted treatment as full access and lets the review seam decide.
+      auto: {
+        symbol: 'auto',
+        tone: 'full',
+        accent: 'var(--dsw-alias-state-warn-primary)',
+        badgeKey: 'auto.badge',
+        note: '无沙箱运行；每次工具调用前由同一模型自动审查（实验）',
+      },
+      // The Host derives `custom` when a session's sandbox/approval pair matches
+      // no preset. The plugin never infers permission from those knobs, so an
+      // unmapped state falls to the deny-all default level.
+      custom: {
+        symbol: 'custom',
+        tone: 'none',
+        accent: 'var(--dsw-alias-label-secondary)',
+        note: '自定义：当前沙箱与审批设置不匹配任何预设；本插件按“无权限”处理',
+      },
     }
 
     /**
@@ -192,6 +212,17 @@ window.__ModuleLoader__.load({
         ['path', { d: 'M8 1.8 3.2 3.9v3.9c0 2.9 2 5.3 4.8 6.4 2.8-1.1 4.8-3.5 4.8-6.4V3.9L8 1.8Z', strokeWidth: 1.4, strokeLinejoin: 'round' }],
         ['path', { d: 'M6.2 6.6h3.6v3.6H6.2z', strokeWidth: 1.4, strokeLinejoin: 'round' }],
       ],
+      // Auto review: a sparkle (the model reviewing on its own).
+      auto: [
+        ['path', { d: 'M7 2.4l1.2 3.1 3.1 1.2-3.1 1.2L7 11l-1.2-3.1L2.7 6.7l3.1-1.2Z', strokeWidth: 1.3, strokeLinejoin: 'round' }],
+        ['path', { d: 'M12.2 10.6l.5 1.3 1.3.5-1.3.5-.5 1.3-.5-1.3-1.3-.5 1.3-.5Z', strokeWidth: 1.1, strokeLinejoin: 'round' }],
+      ],
+      // Custom: a dashed circle, i.e. a state outside the ladder.
+      custom: [
+        ['circle', { cx: 8, cy: 8, r: 5.8, strokeWidth: 1.4, strokeDasharray: '2.4 2.2' }],
+        ['path', { d: 'M8 7.4v3.2', strokeWidth: 1.5, strokeLinecap: 'round' }],
+        ['path', { d: 'M8 5.2v.1', strokeWidth: 1.7, strokeLinecap: 'round' }],
+      ],
       noAccess: [
         ['circle', { cx: 8, cy: 8, r: 5.8, strokeWidth: 1.5 }],
         ['path', { d: 'M4.4 11.6 11.6 4.4', strokeWidth: 1.5, strokeLinecap: 'round' }],
@@ -241,6 +272,18 @@ window.__ModuleLoader__.load({
       confirmDescription: '启用完全访问后，智能体将减少确认步骤，并且可以直接执行更多操作，包括敏感操作、文件修改或外部命令。仅建议在你信任当前任务时使用。',
       confirmAcknowledge: '我已了解风险，并愿意继续',
       confirmEnable: '启用完全访问',
+      // The Host's reserved auto-review preset: this plugin localizes the row,
+      // the EXP badge and its own risk confirmation.
+      'auto.label': '自动审查',
+      'auto.badge': 'EXP',
+      'auto.description': '无沙箱运行；每次原生工具调用前由同一模型自动审查。实验性功能，可能误放行或误拒绝，并消耗额外 token。',
+      'auto.confirmTitle': '确认启用自动审查（实验）？',
+      'auto.confirmDescription': '自动审查不使用沙箱。每次工具调用前，都会由与当前 agent 相同的模型进行审查；审查拒绝的调用由你批准或拒绝。此功能仍属实验性，可能误放行或误拒绝，并会消耗额外 token。',
+      'auto.confirmAcknowledge': '我已了解这些风险，并愿意继续',
+      'auto.confirmEnable': '启用自动审查',
+      // The derived state the Host reports when its knobs match no preset.
+      'custom.label': '自定义',
+      'custom.description': '当前沙箱与审批设置不匹配任何预设；本插件不从沙箱模式推断权限，按“无权限”处理。请在菜单里选择一个预设。',
       close: '关闭',
       cancel: '取消',
       // The extra-readable-files feature. Every key below is read by a component
@@ -293,6 +336,15 @@ window.__ModuleLoader__.load({
       confirmDescription: 'Full access reduces confirmation steps and lets the agent perform more actions directly, including sensitive operations, file changes, or external commands. Only use it when you trust the current task.',
       confirmAcknowledge: 'I understand the risks and want to continue',
       confirmEnable: 'Enable Full access',
+      'auto.label': 'Auto review',
+      'auto.badge': 'EXP',
+      'auto.description': 'Runs without a sandbox after a same-model review of every native tool call. Experimental: it can allow or deny a call wrongly and uses extra tokens.',
+      'auto.confirmTitle': 'Enable Auto review (experimental)?',
+      'auto.confirmDescription': 'Auto review runs without a sandbox. Before every tool call the same model as the current agent reviews whether to allow it; you approve or reject each call it denies. This feature is experimental, can falsely allow or deny actions, and uses additional tokens.',
+      'auto.confirmAcknowledge': 'I understand these risks and want to continue',
+      'auto.confirmEnable': 'Enable Auto review',
+      'custom.label': 'Custom',
+      'custom.description': 'The current sandbox and approval settings match no preset. This plugin never infers a level from the sandbox mode, so the state is treated as No access; pick a preset from the menu.',
       close: 'Close',
       cancel: 'Cancel',
       // Mirrors the Chinese dictionary key for key; see the note there.
@@ -1252,7 +1304,17 @@ window.__ModuleLoader__.load({
        * @param fallback - Host-supplied text.
        * @returns the text to show.
        */
+      const PRESET_LOCAL = { auto: 'auto', custom: 'custom' }
       const copyOf = (value, field, fallback) => {
+        // The Host ships `auto` with the untranslated key as its name and derives
+        // `custom` with an English-only label, so this plugin's own dictionary
+        // wins for exactly those two states.
+        const localNs = PRESET_LOCAL[value]
+        if (localNs !== undefined) {
+          const localKey = `${localNs}.${field}`
+          const localText = props.t(localKey)
+          if (localText !== localKey) return localText
+        }
         if (typeof fallback === 'string' && fallback !== '') return fallback
         const mode = MODES[value]
         if (mode === undefined || mode.tone === 'other') return fallback
@@ -1291,7 +1353,7 @@ window.__ModuleLoader__.load({
           setOpen(false)
           return
         }
-        if (value === 'danger-full-access') {
+        if (value === 'danger-full-access' || value === 'auto') {
           setOpen(false)
           setAcknowledged(false)
           setConfirming(value)
@@ -1358,7 +1420,18 @@ window.__ModuleLoader__.load({
                   fontWeight: 500,
                   lineHeight: '18px',
                   color: itemMode.accent,
-                } }, active ? `${label} · ${props.t('current')}` : label),
+                } }, [
+                  active ? `${label} · ${props.t('current')}` : label,
+                  itemMode.badgeKey === undefined
+                    ? null
+                    : h('span', { key: 'badge', style: {
+                      marginLeft: 6,
+                      fontSize: 8,
+                      fontWeight: 500,
+                      lineHeight: '10px',
+                      color: 'var(--dsw-alias-label-tertiary)',
+                    } }, props.t(itemMode.badgeKey)),
+                ]),
                 description === undefined || description === null
                   ? null
                   : h('span', { key: 'desc', style: { display: 'block', color: 'var(--dsw-alias-label-secondary)', fontSize: 11, lineHeight: '16px', whiteSpace: 'normal' } }, description),
@@ -1442,6 +1515,14 @@ window.__ModuleLoader__.load({
       // painted by the mask over a blurred backdrop, a 22/14/12/24 header, a
       // 24px content column holding the warning row and the acknowledgement, and
       // an outline cancel beside a primary confirm in the footer.
+      // `auto` carries its own risk copy; every other confirmed preset keeps the
+      // full-access text.
+      const confirmCopy = (key) => {
+        const ns = confirming === 'auto' ? 'auto.' : ''
+        const localized = props.t(`${ns}${key}`)
+        if (localized !== `${ns}${key}`) return localized
+        return props.t(key)
+      }
       const confirmationPanel = confirming === null
         ? null
         : h('div', {
@@ -1478,7 +1559,7 @@ window.__ModuleLoader__.load({
             className: 'ap-dialog-card',
             role: 'dialog',
             'aria-modal': true,
-            'aria-label': props.t('confirmTitle'),
+            'aria-label': confirmCopy('confirmTitle'),
             style: {
               boxSizing: 'border-box',
               position: 'relative',
@@ -1508,7 +1589,7 @@ window.__ModuleLoader__.load({
                 h('h2', {
                   key: 'title',
                   style: { margin: 0, fontSize: 16, lineHeight: '24px', fontWeight: 500, color: 'var(--dsw-alias-label-primary)' },
-                }, props.t('confirmTitle')),
+                }, confirmCopy('confirmTitle')),
                 h('button', {
                   key: 'close',
                   type: 'button',
@@ -1536,7 +1617,7 @@ window.__ModuleLoader__.load({
                     'aria-hidden': true,
                     style: { flex: 'none', display: 'inline-flex', marginTop: 2, color: 'var(--dsw-alias-state-error-primary)' },
                   }, ModeSymbol('warning', 18)),
-                  h('p', { key: 'text', style: { margin: 0 } }, props.t('confirmDescription')),
+                  h('p', { key: 'text', style: { margin: 0 } }, confirmCopy('confirmDescription')),
                 ]),
                 h('label', {
                   key: 'ack',
@@ -1553,7 +1634,7 @@ window.__ModuleLoader__.load({
                       accentColor: 'var(--dsw-alias-button-primary-fill)', cursor: 'pointer',
                     },
                   }),
-                  h('span', { key: 'text' }, props.t('confirmAcknowledge')),
+                  h('span', { key: 'text' }, confirmCopy('confirmAcknowledge')),
                 ]),
               ]),
             ]),
@@ -1595,7 +1676,7 @@ window.__ModuleLoader__.load({
                   cursor: acknowledged ? 'pointer' : 'not-allowed',
                   opacity: acknowledged ? 1 : 0.4,
                 },
-              }, props.t('confirmEnable')),
+              }, confirmCopy('confirmEnable')),
             ]),
           ]),
         ])

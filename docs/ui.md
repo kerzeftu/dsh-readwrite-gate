@@ -8,8 +8,9 @@
 `conversation.input.permission` 是 `kind: 'single'` 的座位：同一优先级只能有一个注册者，重复注册会抛错，
 而错误发生在 inject 的延迟路径里，表现是“什么都没变”——接管静默失败。
 
-宿主自带的权限控件占着 priority 0，且它的图标表硬编码只有三档（`read-only`/`workspace-write`/`danger-full-access`），
-我们新增的两档没有图标。所以本插件用 `priority: -1` 覆盖它（低优先级渲染），并自己画五档的符号、颜色与字体。
+宿主自带的权限控件占着 priority 0。它的图标表硬编码了内置档位：`0.2.1-alpha.1` 是三档（`read-only`/`workspace-write`/`danger-full-access`），
+`0.2.2-rc.5` 是四档（多一个 `auto`），但都不含本插件新增的 `no-access` / `workspace-access`，名字也只会被标题化成 `No Access` / `Workspace Access`。
+所以本插件用 `priority: -1` 覆盖它（低优先级渲染），并自己画全部档位的符号、颜色与中英文名称。
 
 改这里之前先看 `docs/decisions/0001-take-over-permission-seat.md`；测试 `check-seat.mjs` 复刻了座位规则，删掉 `priority` 会红。
 

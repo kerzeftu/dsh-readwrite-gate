@@ -1140,10 +1140,14 @@ export function apply(ctx, config = {}) {
    * @param cause - why the operation was refused.
    * @returns one actionable sentence.
    */
-  function refusal(kind, detail, cause) {
+  function refusal(kind, detail, cause, preset) {
     const family = kind === 'write' ? '修改' : '访问'
     if (cause === 'level-none') {
       return `[access: 当前为“无权限”级别，访问和修改都被禁止] 已拒绝${family} ${detail}。请让用户在输入框的权限选择中切换级别后再试。`
+    }
+    if (cause === 'unmapped-preset') {
+      const named = preset === undefined ? '未映射的预设' : `“${preset}”`
+      return `[access: 当前权限设置没有映射到本插件的级别] 已拒绝${family} ${detail}。当前预设 ${named}（自定义组合或本插件未映射的预设）不会按沙箱模式推断权限，因此一律拒绝。请让用户在输入框的权限菜单中选择一个预设后再试。`
     }
     if (cause === 'level-scope') {
       return `[access: 当前权限级别不授予“${family}”] 已拒绝${family} ${detail}。请让用户在输入框的权限选择中切换到更宽的级别后再试。`
@@ -1202,6 +1206,12 @@ export function apply(ctx, config = {}) {
     const resolved = resolveLevel(session)
     const definition = resolved.definition
     const level = definition?.level ?? resolved.level
+    // A preset the plugin has no mapping for (the Host's derived `custom`, or a
+    // preset another composition added) falls to `defaultLevel`; the refusal says
+    // so instead of claiming the user picked 无权限.
+    const unmappedPreset = resolved.source === 'default-level'
+      && resolved.preset !== undefined
+      && levelKeyOf(resolved.preset) === undefined
     // A delegated session inherits the conversation's level; its dispatcher may
     // narrow just the write half to the task's own slice.
     const delegatedScope = delegatedWriteScope(session)
@@ -1233,7 +1243,7 @@ export function apply(ctx, config = {}) {
       // rule. It never admits a modification: the allowlist is read-only.
       if (side.kind === 'read' && side.admittedBy.length > 0) continue
       if (level === 'none') {
-        return { kind: 'deny', reason: refusal(side.kind, detail, 'level-none') }
+        return { kind: 'deny', reason: refusal(side.kind, detail, unmappedPreset ? 'unmapped-preset' : 'level-none', resolved.preset) }
       }
       // A task's declaration outranks the inherited level for the write half:
       // the dispatcher already bounded this run, so writing beyond the slice is
@@ -1283,7 +1293,10 @@ export function apply(ctx, config = {}) {
           const afterLevel = afterDefinition?.level ?? afterwards.level
           const afterScope = side.kind === 'write' ? afterDefinition?.writeScope : afterDefinition?.readScope
           if (afterLevel === 'none') {
-            return { kind: 'deny', reason: refusal(side.kind, detail, 'level-none') }
+            const afterUnmapped = afterwards.source === 'default-level'
+              && afterwards.preset !== undefined
+              && levelKeyOf(afterwards.preset) === undefined
+            return { kind: 'deny', reason: refusal(side.kind, detail, afterUnmapped ? 'unmapped-preset' : 'level-none', afterwards.preset) }
           }
           if (afterScope === 'none') {
             return { kind: 'deny', reason: refusal(side.kind, detail, 'level-scope') }
@@ -1341,13 +1354,19 @@ export function apply(ctx, config = {}) {
     const resolved = resolveLevel(session)
     const definition = resolved.definition
     const level = definition?.level ?? resolved.level
+    const unmapped = resolved.source === 'default-level'
+      && resolved.preset !== undefined
+      && levelKeyOf(resolved.preset) === undefined
+    const label = unmapped
+      ? `无权限（预设“${resolved.preset}”未映射）`
+      : (definition?.label ?? resolved.level)
     const effective = (scope) => (level === 'none' ? 'none' : level === 'full' ? 'anywhere' : scope)
     const scopes = definition === undefined
       ? ''
       : `，读取 ${effective(definition.readScope)}，修改 ${effective(definition.writeScope)}`
     const live = livePresets()
     return [
-      `当前级别：${definition?.label ?? resolved.level}（权限预设 ${resolved.preset ?? '未知'}，来源 ${resolved.source}${scopes}）${grantMarker(extraRowsOf(session))}`,
+      `当前级别：${label}（权限预设 ${resolved.preset ?? '未知'}，来源 ${resolved.source}${scopes}）${grantMarker(extraRowsOf(session))}`,
       live === undefined ? '运行中进程的预设表读取失败。' : `运行中进程的预设表：${live.join('、')}`,
       live !== undefined && !live.includes('no-access')
         ? '注意：运行中进程尚未载入本插件新增的权限类型，重启 Harness 后才能切换。'
@@ -1666,8 +1685,14 @@ export function apply(ctx, config = {}) {
     const level = definition?.level ?? resolved.level
     if (level === 'full') return ''
     const minimumAccess = '不要为探索、图方便或预备以后可能用到的内容去访问其他目录或申请权限。先用现有上下文、已允许的路径和不需要文件访问的方式完成任务；只有用户明确交付的目标无法在现有权限内完成时，才说明必须访问的具体路径、需要读取还是修改，以及为什么不可替代。只请求本次所需的最小权限；能仅一次就不建议长期授权。用户拒绝后，不要重复申请或换工具绕过。'
+    const unmapped = resolved.source === 'default-level'
+      && resolved.preset !== undefined
+      && levelKeyOf(resolved.preset) === undefined
     if (level === 'none') {
-      return `当前访问权限：无权限。除用户手动添加的读白名单外，不要读取文件；不要修改文件。不要用工具调用探测权限。${minimumAccess}若目标确实需要当前档位禁止的操作，请先说明阻塞，由用户决定是否调整权限。`
+      const opening = unmapped
+        ? `当前访问权限：无权限（当前预设“${resolved.preset}”未映射到本插件的级别，按无权限处理；请在权限菜单中选择一个预设）。`
+        : '当前访问权限：无权限。'
+      return `${opening}除用户手动添加的读白名单外，不要读取文件；不要修改文件。不要用工具调用探测权限。${minimumAccess}若目标确实需要当前档位禁止的操作，请先说明阻塞，由用户决定是否调整权限。`
     }
     let rows = []
     try {

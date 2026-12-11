@@ -55,7 +55,12 @@
         description: 可查看任意路径的文件；修改限制在工作区与临时目录（/tmp）内，其余区外修改需逐次授权。
       danger-full-access:
         sandbox: danger-full-access
-        approval: !!js "(process.env.DSH_PERMISSION_MODE ?? 'workspace-write') === 'danger-full-access' ? 'never' : 'ask'"
+        # Mirrors the deployment's own two knobs, including its fallback: DSH
+        # 0.2.2-rc.5 defaults DSH_PERMISSION_MODE to danger-full-access, so an
+        # unset environment composes sandbox danger-full-access with approval
+        # never. A preset whose approval disagrees with that pair leaves the
+        # permission service unable to infer a default and it refuses to start.
+        approval: !!js "(process.env.DSH_PERMISSION_MODE ?? 'danger-full-access') === 'danger-full-access' ? 'never' : 'ask'"
         name: 完全访问
         description: 可查看和修改任意路径的文件。
 
@@ -105,6 +110,17 @@
             level: full
             label: 完全访问
             description: 可读取和修改任意路径的文件。
+        # The Host reserves two preset names this table does not declare:
+        #   `auto`   — the experimental auto-review preset (live only while that
+        #              integration is registered). It runs without a sandbox and
+        #              reviews every call with the same model, so it grants what
+        #              full-access grants and this plugin stays out of its way.
+        #   `custom` — derived when a session's sandbox/approval pair matches no
+        #              preset. The plugin never infers permission from the sandbox
+        #              mode, so it is deliberately left unmapped and falls to
+        #              `defaultLevel` (deny everything) with a dedicated refusal.
+        presetLevels:
+          auto: full-access
         # Fail closed: an unmapped preset lands on the level that grants nothing.
         defaultLevel: no-access
         treatReadOnlyAsNoAccess: false

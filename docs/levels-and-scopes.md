@@ -5,7 +5,7 @@
 | 层 | 名字 | 出现位置 |
 |----|------|----------|
 | 用户看到的档名 | 无权限 / 工作区内读写 / 只读 / 工作区内编辑 / 完全访问 | 预设表的 `name`，以及级别表的 `label` |
-| 预设 id（持久化在会话状态里） | `no-access` / `workspace-access` / `read-only` / `workspace-write` / `danger-full-access` | `cordis.patch.yml` 的 `presets` 键；会话记录的是这个 |
+| 预设 id（持久化在会话状态里） | `no-access` / `workspace-access` / `read-only` / `workspace-write` / `danger-full-access`，以及宿主自带的 `auto` / `custom` | `cordis.patch.yml` 的 `presets` 键；会话记录的是这个 |
 | 插件级别 | `full` / `workspace` / `none` | 级别表的 `level` |
 | 范围 | `readScope` / `writeScope` ∈ `anywhere` / `workspace` / `none` | 级别表 |
 
@@ -21,6 +21,8 @@
 | `read-only` | `workspace` | `anywhere` | `none` | `read-only` |
 | `workspace-write` | `workspace` | `anywhere` | `workspace` | `workspace-write` |
 | `danger-full-access` | `full` | （被 `full` 覆盖） | （同上） | `danger-full-access` |
+| `auto`（自动审查，rc.5 自带） | `full` | （被 `full` 覆盖） | （同上） | `danger-full-access` + 每次审批 |
+| `custom`（自定义，rc.5 自带） | 未映射 ⇒ `none` | 拒绝 | 拒绝 | 由宿主决定 |
 
 判定时级别与范围是叠加的：
 

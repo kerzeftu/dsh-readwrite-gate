@@ -52,7 +52,8 @@ The table describes the testing performed for each version, not a compatibility 
 
 | DSH version | Validation |
 |---|---|
-| `0.2.1-alpha.1` | Primary development version; loading, file access, and approval flows tested |
+| `0.2.2-rc.5` | Primary validation target: configuration composition, loading, seat takeover, panels, and approval flows tested |
+| `0.2.1-alpha.1` | Still supported; loading, file access, and approval flows tested |
 | `0.2.2-rc.3` | Configuration composition and startup tested; behavioral testing was not performed to the same extent |
 
 For other versions, test loading and approval behavior in a separate profile first. See [troubleshooting](docs/troubleshooting.md).

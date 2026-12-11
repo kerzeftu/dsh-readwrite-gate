@@ -63,12 +63,15 @@ levels:
 `read-only-access`（preset `read-only`）、`workspace-write-access`（preset `workspace-write`）、`full-access`。
 完整语义见 [levels-and-scopes.md](levels-and-scopes.md)。
 
+插件自带的补丁还把宿主 `0.2.2-rc.5` 的 `auto`（自动审查）映射到 `full-access`，`custom` 不映射（未映射的预设一律拒绝）。
+要改变自动审查档的落点，在 profile 里覆盖 `readwrite-gate` 的 `presetLevels` 即可。
+
 ### 插件配置字段
 
 | 字段 | 默认 | 说明 |
 |------|------|------|
 | `levels` | `{}` | 级别表，见上 |
-| `presetLevels` | `{}` | 预设 id → 级别表键（级别表项没写 `preset` 时用） |
+| `presetLevels` | `{}`（自带补丁给 `auto` 配了 `full-access`） | 预设 id → 级别表键（级别表项没写 `preset` 时用）；未列出的预设一律拒绝 |
 | `defaultLevel` | `none` | 匹配不到时的兜底；未识别的值收敛到全拒 |
 | `treatReadOnlyAsNoAccess` | `true` | 旧语义兼容：把 `read-only` 沙箱当无权限 |
 | `opaquePolicy` | `directory` | opaque 命令按运行目录判；`deny` 则读侧一律拒 |
