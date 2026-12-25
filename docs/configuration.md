@@ -12,7 +12,7 @@
 
 `<repo-path>` 是本地插件目录的绝对路径，不能原样保留。`link:` 安装直接引用该目录，修改目录中的文件也会影响已安装的插件；安装或升级后应重启 Harness。
 
-版本验证范围：DSH `0.2.2-rc.5` 为主要验证版本；`0.2.1-alpha.1` 仍受支持；`0.2.2-rc.3` 只验证过组合配置与启动。其他版本请先在独立 profile 中测试，核对表见[维护与版本适配](maintenance.md)，症状见[故障排查](troubleshooting.md)。
+版本验证范围：DSH `0.3.0-rc.5` 是当前目标版本（配置组合、加载、座位规则与自动化测试通过）；`0.2.2-rc.5` 为主要验证版本；`0.2.1-alpha.1` 仍受支持；`0.2.2-rc.3` 只验证过组合配置与启动。其他版本请先在独立 profile 中测试，核对表见[维护与版本适配](maintenance.md)，症状见[故障排查](troubleshooting.md)。
 
 开发时不要直接在已通过 `link:` 安装的目录中打包。本项目曾遇到打包操作改变 profile 依赖的情况；发布包应从独立副本生成，步骤见[开发指南](development.md)。
 
@@ -76,14 +76,17 @@ levels:
 | `treatReadOnlyAsNoAccess` | `true` | 旧语义兼容：把 `read-only` 沙箱当无权限 |
 | `opaquePolicy` | `directory` | opaque 命令按运行目录判；`deny` 则读侧一律拒 |
 | `allow` | `[]` | 读白名单种子（`/access-allow add` 的初始值） |
-| `grantPersistence` | 不启用 | 仅在部署者确认宿主后端受保护时设为 `protected-backend`；详见[授权有效期](authorization.md#授权有效期) |
+| `grantPersistence` | `profile` | 默认把额外授权、读白名单和撤销结果保存到当前 profile 的授权存储域；设为 `memory` 则仅在本次运行保留。历史名称 `protected-backend` 仍被接受，含义与 `profile` 相同；详见[授权有效期](authorization.md#授权有效期) |
 
 ### 选择授权存储后端
 
-- **复用宿主后端**：仅当现有默认后端及其配置均不在模型工具的写入权限内时，启用 `grantPersistence: protected-backend`。保留 `storage-domain` 的默认 `backend`，无需添加域路由。
-- **单独隔离**：先让宿主注册具有 `kv` 能力的受保护后端，再把 `storage-domain` 的 `routes.readwrite_gate_grants` 设为该后端的注册名。保留原有 `backend` 和其他路由，最后启用 `grantPersistence: protected-backend`。这条路由只影响司门，不移动其他 Harness 数据。
+默认的 `profile` 使用宿主为 `readwrite_gate_grants` 域解析到的后端，因此持久化是否受保护取决于该后端及其配置。
 
-司门不会自行创建隔离后端。不要仅把普通 JSON 目录换到另一个可写位置，也不要让两个独立运行的 Harness 实例同时写同一 profile 的授权记录。后端必须能原子替换同一会话的记录。无法确认这些条件时，保持默认内存模式。部署和升级时请参照[授权存储维护](grant-storage.md)核对恢复、撤销和回滚流程。
+- **复用宿主后端**：仅当默认后端及其配置都不在模型工具的写入权限内时，保留默认的 `grantPersistence: profile`。无需添加域路由。
+- **单独隔离**：先让宿主注册具有 `kv` 能力的受保护后端，再把 `storage-domain` 的 `routes.readwrite_gate_grants` 设为该后端的注册名。保留原有 `backend` 和其他路由，并把 `grantPersistence` 保持为 `profile`（或使用兼容名 `protected-backend`）。这条路由只影响司门，不移动其他 Harness 数据。
+- **退回内存**：无法确认上述条件时，设置 `grantPersistence: memory` 并重启。内存模式不写授权域，重启后只保留重新获得的授权。
+
+司门不会自行创建隔离后端。默认的 profile 持久化不构成隔离声明；`protected-backend` 只是旧配置名，不提供额外保护。不要仅把普通 JSON 目录换到另一个可写位置，也不要让两个独立运行的 Harness 实例同时写同一 profile 的授权记录。后端必须能原子替换同一会话的记录。部署和升级时请参照[授权存储维护](grant-storage.md)核对恢复、撤销和回滚流程。
 
 ## profile 中的重复预设配置
 

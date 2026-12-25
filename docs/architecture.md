@@ -68,16 +68,16 @@ next()  ── 放行给工具执行；写入随后仍受平台沙箱约束
 - `tools/pre-execute` 瀑布：唯一强制入口。
 - `commands.register({ name: 'access-allow', … })`：`list / add / add-write / remove / remove-read / remove-write / clear`。
 - 每个 agent 一个 `systemPrompt.section({ name: 'access:permission-level', order: 60 })`：把当前级别与“已授予的额外路径”告诉模型，避免它反复试探。
-- 事件：`agent/created`（挂提示词）、`agent/disposed`（只清待答队列）、`session/disposed`（清该会话全部缓存）。
+- 事件：`agent/created`（挂提示词）、`agent/disposed`（只清待答队列）、`session/disposed`（清该会话全部缓存）、`session/event`（从新的用户消息中提取 `@` 引用并追加读授权）。
 
 ## 状态存在哪里
 
-下表是 Harness 进程中的状态。只有在部署者确认后端受保护并启用 `grantPersistence: protected-backend` 后，前两项才通过 `storageDomain` 保存到独立域 `readwrite_gate_grants`，用 profile 目录和原对话 ID 定位。不从会话日志读取授权；子会话只读取父会话当前有效的授权，不把继承项写入自身记录。
+下表是 Harness 进程中的状态。默认通过 `storageDomain` 把前两项保存到独立域 `readwrite_gate_grants`，用 profile 目录和原对话 ID 定位；设置 `grantPersistence: memory` 时只在进程内保留。`protected-backend` 是兼容旧名，行为和默认值 `profile` 相同。不从会话日志回放授权；子会话只读取父会话当前有效的授权，不把继承项写入自身记录。
 
 | 结构 | 键 | 值 | 生命周期 |
 |------|----|----|----------|
 | `liveGrants` | session id | `Map<path, { read, write, directory }>` | 会话销毁时删除；`agent/disposed` **不**删（见下） |
-| `readAllow` | session id | `string[]`（`add` 出来的读白名单） | 会话销毁；插件重载即丢，配置项 `allow` 是种子 |
+| `readAllow` | session id | `string[]`（手动 `add`、面板添加和引用自动加入的读白名单） | 会话销毁；默认随授权快照恢复，`memory` 模式仅内存；配置项 `allow` 是种子 |
 | `askQueues` | session id | 待答授权请求的队列 | agent/session 销毁 |
 | `canonicalCache` | 路径 | canonical 化结果 | 全局，容量 4096 后清空 |
 
@@ -85,6 +85,7 @@ next()  ── 放行给工具执行；写入随后仍受平台沙箱约束
 
 - **`agent/disposed` 不清授权**。DSH 里 agent 会比会话更频繁地重建（比如重新接管同一会话），早期版本在这里清缓存，导致“撤销过的授权又回来了”。现在只有 `session/disposed` 清。
 - **授权不进会话日志**。授权页走的是 `userQuestions.ask()` 服务，不是 `ask_user_question` 工具，所以答案不会变成 `tool/call` 记录；`readGrants()` 的日志回放对本插件实际上是空转。历史原因保留了这个函数，但不要指望它恢复授权。设计取舍见 [decisions/0003](decisions/0003-conversation-scoped-grants.md)。
+- **引用自动加入只追加读**。`session/event` 收到 `user/message` 后，只扫描 `source.kind === 'user'` 的文本块；路径必须存在于磁盘才会加入，经过与面板相同的规范化和去重后写入 `readAllow`。它不弹授权页、不授予写权限，也不从合成消息或会话日志回放。
 
 ## 浏览器半注册了什么
 

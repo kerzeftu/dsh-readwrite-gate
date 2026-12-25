@@ -17,8 +17,9 @@
  */
 import { readFileSync, statSync, realpathSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve as resolvePath } from 'node:path'
 import { selectGrantStorage } from './grant-storage.js'
+import { referencePathsOf } from './references.js'
 import { allowListOf, allowedBy, classifyPathForm, classifyTool, containsPath, directoryOf, foldPath, isLevel, normalizeUserPath, scopeBaseOf } from './functions.js'
 
 /** Services this plugin cannot work without. */
@@ -405,6 +406,11 @@ export function apply(ctx, config = {}) {
     mode: config?.grantPersistence,
   })
   const store = storage.store
+  // The selector leaves the requested mode out of its answer; the active mode
+  // is the one the host actually had or the backward-compatible alias.
+  const storageMode = store === undefined
+    ? undefined
+    : config?.grantPersistence === 'protected-backend' ? 'protected-backend' : 'profile'
   const pending = new Map()
   const loaded = new WeakMap()
   const disposedSessions = new WeakSet()
@@ -492,6 +498,106 @@ export function apply(ctx, config = {}) {
       readAllow.set(key, snapshot.readAllow)
       return result
     })
+  }
+
+  /**
+   * Resolve one `@` reference to an existing real path.
+   * @param session - the session whose workspace is the relative base.
+   * @param raw - the path portion of the user's mention.
+   * @returns the display path and its row identity, or `undefined`.
+   */
+  function referencePathOf(session, raw) {
+    if (typeof raw !== 'string' || raw === '' || raw.includes('\0')) return undefined
+    let absolute
+    if (isAbsolute(raw)) {
+      absolute = raw
+    } else {
+      const root = workspaceRoot(session)
+      if (typeof root !== 'string' || root === '' || !isAbsolute(root)) return undefined
+      absolute = resolvePath(root, raw)
+    }
+    try {
+      const info = statSync(absolute)
+      const real = canonicalPathOf(absolute)
+      return { path: displayPath(real, info.isDirectory()), key: canonicalPath(real) }
+    } catch {
+      // A referenced path that is not on disk yet cannot be read, and a typo
+      // must not silently become a standing grant.
+      return undefined
+    }
+  }
+
+  /**
+   * Add the existing paths a user referenced to this conversation's read list.
+   * A message contributes at most one save, and a path that is already listed
+   * on that exact row is left alone.
+   * @param session - the message's session.
+   * @param paths - the reference paths extracted from the message.
+   */
+  function addReadReferences(session, paths) {
+    const resolved = []
+    for (const raw of paths) {
+      const found = referencePathOf(session, raw)
+      if (found === undefined || resolved.some((entry) => entry.key === found.key)) continue
+      resolved.push(found)
+    }
+    if (resolved.length === 0) return
+    const apply = () => {
+      const current = readAllowOf(session)
+      const listed = new Set(current.map(canonicalPath))
+      for (const [path, entry] of grantEntriesOf(session)) {
+        if (entry.read === true || entry.write === true) listed.add(canonicalPath(path))
+      }
+      const additions = []
+      for (const found of resolved) {
+        if (listed.has(found.key)) continue
+        listed.add(found.key)
+        additions.push(found.path)
+      }
+      // A hydrated snapshot may already cover every reference; in that case
+      // leave the list untouched. The queued save still persists the same
+      // snapshot, which is harmless and keeps one path for every mutation.
+      if (additions.length > 0) setReadAllow(session, current.concat(additions))
+    }
+    if (store === undefined) {
+      apply()
+      return
+    }
+    // Keep the message's grant in the same per-session queue as the gate, so
+    // the tool call that follows this message cannot read before it lands.
+    mutateGrants(session, () => {
+      apply()
+      return { kind: 'success', text: '' }
+    }).catch(() => {})
+  }
+
+  /**
+   * The state marker for the panel: active modes are silent, while memory
+   * fallback and a per-session storage fault need a visible explanation.
+   * @param session - the conversation whose state is being shown.
+   * @returns the marker body.
+   */
+  function persistenceLabel(session) {
+    if (store === undefined) {
+      const reason = typeof storage.reason === 'string' && storage.reason !== '' ? `:${storage.reason}` : ''
+      return `memory${reason}`
+    }
+    if (session !== undefined && storageFaults.has(String(session.id))) return 'fault'
+    return storageMode ?? 'profile'
+  }
+
+  /**
+   * A human sentence for the command result when the list is not persisted.
+   * @returns the sentence, or an empty string for an active store.
+   */
+  function persistenceNote() {
+    if (store !== undefined) return ''
+    const reason = storage.reason === 'memory-mode' ? '已配置为仅保存在内存'
+      : storage.reason === 'missing-storage-service' ? '宿主没有可用的持久化存储服务'
+        : storage.reason === 'missing-profile-identity' ? '无法确定 profile 目录'
+          : storage.reason === 'unknown-mode' ? '持久化配置值无法识别，已降级为内存模式'
+            : '未启用持久化存储'
+    return `额外授权仅在本次运行有效（${reason}；重启后不保留）。`
   }
 
   /**
@@ -913,6 +1019,19 @@ export function apply(ctx, config = {}) {
 
   ctx.on('session/disposed', (session) => forgetSession(session))
   ctx.on('agent/disposed', (payload) => forgetDialog(payload?.agent?.session))
+  // A user message commits before the following tool call runs. Reading its
+  // explicit `@` references here lets the gate's queue make the paths readable
+  // in time for that call, without an extra remote action.
+  ctx.on('session/event', (session, event) => {
+    try {
+      if (event?.type !== 'user/message') return
+      const paths = referencePathsOf(event.data)
+      if (paths.length > 0) addReadReferences(session, paths)
+    } catch {
+      // A reference is an optional convenience; it must never break the
+      // session's own event dispatch.
+    }
+  })
 
   /**
    * The entries of one list that cover every given path, all or nothing.
@@ -1422,7 +1541,7 @@ export function apply(ctx, config = {}) {
       return {
         kind: 'success',
         text: [
-          `额外路径（本对话：可读 ${rows.filter((row) => row.readable === true).length} 项、可写 ${rows.filter((row) => row.write === true).length} 项）${allowMarker(rows)}`,
+          `额外路径（本对话：可读 ${rows.filter((row) => row.readable === true).length} 项、可写 ${rows.filter((row) => row.write === true).length} 项）${allowMarker(rows)} [persist: ${persistenceLabel(session)}]`,
           rows.length === 0
             ? '（空；授权页选“该对话中总是可以访问/修改”会把该目录记到这里）'
             : rows.map((row, index) => `${index + 1}. ${displayPath(row.path, row.directory)}（${familyText(row)}）`).join('\n'),
@@ -1556,7 +1675,7 @@ export function apply(ctx, config = {}) {
       if (store === undefined) {
         const result = run()
         return result.kind === 'success'
-          ? { ...result, text: `${result.text}\n额外授权仅在本次运行有效（未启用受保护的持久化存储）。` }
+          ? { ...result, text: `${result.text}\n${persistenceNote()}` }
           : result
       }
       if (action === '' || action === 'list') {

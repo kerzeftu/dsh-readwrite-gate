@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, parse } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -104,9 +104,9 @@ if (process.argv.length > 2) {
   await unavailable.close()
 }
 
-function host({ mode = 'protected-backend', readFails = false, writeFails = false,
+function host({ mode = 'protected-backend', omitPersistence = false, readFails = false, writeFails = false,
   profile = absolute('opt', 'profile-a'), duringPut, storageFacility } = {}) {
-  let hook, command, cleanup, disposeSession
+  let hook, command, cleanup, disposeSession, sessionEvent
   let preset = 'work'
   let answer = '不允许'
   let opens = 0
@@ -126,6 +126,7 @@ function host({ mode = 'protected-backend', readFails = false, writeFails = fals
     on(event, fn) {
       if (event === 'tools/pre-execute') hook = fn
       if (event === 'session/disposed') disposeSession = fn
+      if (event === 'session/event') sessionEvent = fn
     },
     effect(fn) { cleanup = fn() },
     get(name) { return {
@@ -139,7 +140,7 @@ function host({ mode = 'protected-backend', readFails = false, writeFails = fals
   }, { levels: {
     work: { level: 'workspace', readScope: 'workspace', writeScope: 'workspace' },
     off: { level: 'none', readScope: 'none', writeScope: 'none' },
-  }, grantPersistence: mode })
+  }, ...(omitPersistence ? {} : { grantPersistence: mode }) })
   return {
     async read(session, path = outside) {
       return (await hook({ agent: { session }, name: 'read', arguments: { file_path: path } }, () => ({ kind: 'allow' }))).kind
@@ -148,6 +149,15 @@ function host({ mode = 'protected-backend', readFails = false, writeFails = fals
       return (await hook({ agent: { session }, name: 'write', arguments: { file_path: path } }, () => ({ kind: 'allow' }))).kind
     },
     command: (session, rawInput) => command({ agent: { session }, rawInput }),
+    userText(session, text) {
+      sessionEvent?.(session, {
+        type: 'user/message',
+        data: { source: { kind: 'user' }, content: [{ type: 'text', text }] },
+      })
+    },
+    message(session, data) {
+      sessionEvent?.(session, { type: 'user/message', data })
+    },
     answer(value) { answer = value },
     setPreset(value) { preset = value },
     disposeSession: (session) => disposeSession(session),
@@ -232,6 +242,7 @@ for (const options of [{ readFails: true }, { profile: absolute('opt', 'profile-
 instance = host({ writeFails: true })
 assert.equal(await instance.read(parent), 'allow')
 assert.equal((await instance.command(parent, 'clear')).kind, 'error')
+assert.match((await instance.command(parent, 'list')).text, /\[persist: fault\]/)
 assert.equal(await instance.read(parent), 'deny')
 instance.answer('该对话中总是可以访问')
 assert.equal(await instance.read(parent), 'deny')
@@ -276,5 +287,74 @@ try {
 } finally {
   continueRevoke.resolve()
   await instance.close()
+}
+
+// Omitting the persistence mode now means the profile's storage backend. The
+// user interface and the command output both expose that decision.
+instance = host({ omitPersistence: true })
+assert.equal(instance.opened(), 0)
+assert.match((await instance.command(parent, 'list')).text, /\[persist: profile\]/)
+assert.equal(instance.opened(), 1)
+await instance.close()
+
+instance = host({ mode: 'surprise' })
+assert.match((await instance.command(parent, 'list')).text, /\[persist: memory:unknown-mode\]/)
+assert.match((await instance.command(parent, 'list')).text, /持久化配置值无法识别/)
+assert.equal(instance.opened(), 0)
+await instance.close()
+
+instance = host({ mode: 'memory' })
+assert.match((await instance.command(parent, 'list')).text, /\[persist: memory:memory-mode\]/)
+assert.match((await instance.command(parent, 'list')).text, /已配置为仅保存在内存/)
+assert.equal(instance.opened(), 0)
+await instance.close()
+
+// A user message's existing @ references join the read list. Missing paths,
+// plain paths without an @, and non-user messages must not turn into grants.
+// Keep the fixture outside the temporary area: DSH's gate treats the temp
+// directory as already readable, which would hide whether a grant was added.
+const referenceRoot = await mkdtemp(join(process.cwd(), '.gate-references-'))
+const referenceSession = { id: 'reference-session', header: {} }
+const quotedFile = join(referenceRoot, 'notes, final.txt')
+const plainFile = join(referenceRoot, 'plain.txt')
+const missingFile = join(process.cwd(), '.gate-reference-missing.txt')
+const syntheticFile = join(referenceRoot, 'synthetic.txt')
+const directoryReference = `${referenceRoot}/`
+let refHost
+try {
+  await mkdir(join(referenceRoot, 'nested'))
+  await writeFile(quotedFile, 'quoted\n')
+  await writeFile(plainFile, 'plain\n')
+  await writeFile(join(referenceRoot, 'nested', 'inside.txt'), 'inside\n')
+  await writeFile(syntheticFile, 'synthetic\n')
+  refHost = host({ omitPersistence: true })
+  refHost.userText(referenceSession, `read @"${quotedFile}", @${directoryReference}, @${missingFile} and ${plainFile}`)
+  const listed = await refHost.command(referenceSession, 'list')
+  assert.equal(listed.kind, 'success')
+  assert.ok(listed.text.includes(encodeURIComponent(quotedFile)), 'a quoted reference is listed')
+  assert.ok(listed.text.includes(encodeURIComponent(directoryReference)), 'a directory reference is listed with its trailing separator')
+  assert.equal(listed.text.includes(encodeURIComponent(missingFile)), false, 'a missing reference is not listed')
+  assert.equal(listed.text.includes(encodeURIComponent(plainFile)), false, 'a plain path is not a reference')
+  assert.equal(await refHost.read(referenceSession, quotedFile), 'allow')
+  assert.equal(await refHost.read(referenceSession, join(referenceRoot, 'nested', 'inside.txt')), 'allow')
+  assert.equal(await refHost.read(referenceSession, missingFile), 'deny')
+  refHost.message(referenceSession, {
+    source: { kind: 'synthetic' },
+    content: [{ type: 'text', text: `@${syntheticFile}` }],
+  })
+  assert.equal((await refHost.command(referenceSession, 'list')).text.includes(encodeURIComponent(syntheticFile)), false,
+    'a synthetic message does not add references')
+  await refHost.close()
+  refHost = undefined
+
+  refHost = host({ omitPersistence: true })
+  assert.equal(await refHost.read(referenceSession, quotedFile), 'allow', 'references survive a host restart')
+  assert.equal(await refHost.read(referenceSession, join(referenceRoot, 'nested', 'inside.txt')), 'allow')
+  assert.equal((await refHost.command(referenceSession, 'clear')).kind, 'success')
+  await refHost.close()
+  refHost = undefined
+} finally {
+  if (refHost !== undefined) await refHost.close()
+  await rm(referenceRoot, { recursive: true, force: true })
 }
 console.log('grant storage: ALL PASS')

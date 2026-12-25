@@ -27,7 +27,8 @@ Approval prompts offer three choices: **Deny**, **Allow once**, and **Always all
 - Read approval does not automatically grant write access.
 - Persistent approval usually covers the file's containing directory, not just the individual file. It applies to the contents of that directory. Check the path shown in the prompt before approving.
 - The extra file permissions panel has separate read and write sections. Writable paths also appear in the read section. Removing a path from the read section revokes both read and write access; removing it from the write section revokes only write access.
-- By default, grants last for the current Harness process. With protected host storage enabled, the original conversation can restore standing grants and revocations after a restart.
+- Referencing an existing file or directory with `@` in a user message adds it to the read section. This automatic grant never grants write access; use the “Add write” button on that read row when writing is also needed.
+- Grants, read allowlist entries and revocations are saved by default to the current profile's grant store and can be restored after a restart. Set `grantPersistence: memory` to keep them only for the current Harness run. Persistence depends on the trust boundary of the storage backend; check [grant storage maintenance](docs/grant-storage.md) before deployment or upgrades.
 
 See the [authorization guide](docs/authorization.md) for details. The linked documentation is in Chinese.
 
@@ -52,6 +53,7 @@ The table describes the testing performed for each version, not a compatibility 
 
 | DSH version | Validation |
 |---|---|
+| `0.3.0-rc.5` | Current target: configuration composition, loading, seat rules and automated tests pass; the browser panel and approval flow still need an on-device check |
 | `0.2.2-rc.5` | Primary validation target: configuration composition, loading, seat takeover, panels, and approval flows tested |
 | `0.2.1-alpha.1` | Still supported; loading, file access, and approval flows tested |
 | `0.2.2-rc.3` | Configuration composition and startup tested; behavioral testing was not performed to the same extent |

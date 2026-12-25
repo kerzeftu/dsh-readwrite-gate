@@ -5,7 +5,7 @@
 | 位置 | 内容 | 跑法 |
 |------|------|------|
 | `test/delegation.test.mjs` | 委派继承、写切片、解析边角（`file://`、箭头函数、`2>&1`） | `node test/delegation.test.mjs` |
-| `test/check-*.mjs` | 八套自检，覆盖宿主行为、界面、路径和授权存储 | `npm test` |
+| `test/check-*.mjs` | 九套自检，覆盖宿主行为、界面、路径、引用自动授权和授权存储 | `npm test` |
 
 测试保留在仓库，不随 npm 包发布。默认使用自带桩；`check-seat.mjs` 在能找到宿主 checkout 时，还会验证宿主契约。
 
@@ -20,12 +20,13 @@
 | `check-gate.mjs` | 行为级 | 直接 import 真 `index.js`，用假 ctx 驱动 `tools/pre-execute`，覆盖读写判定、授权、撤销、继承 |
 | `check-seat.mjs` | 规则级 | 复刻宿主 slots 的 `single` 座位规则，验证 `priority: -1` 接管与 inject 两条路径 |
 | `check-paths.mjs` | 路径级 | POSIX、Windows 和文件 URL 的路径归类与折叠 |
+| `check-references.mjs` | 行为级 | 用户消息中的 `@` 引用提取、只加读、缺路径忽略、非用户来源忽略 |
 | `check-grant-storage.mjs` | 行为级 | 持久化与撤销、隔离、委派继承、故障与降权 |
 
 跑法：
 
 ```bash
-npm test                  # test/run-all.mjs：九套一次跑完并汇总
+npm test                  # test/run-all.mjs：十套一次跑完并汇总
 # 或单跑一套
 node test/check-gate.mjs
 ```
@@ -45,7 +46,8 @@ CI 的 `grant-storage` 任务为 Linux、Windows 和 macOS 分别运行这三个
 `check-gate.mjs` 会打印总断言数。`check-visual.mjs` / `check-locale.mjs` / `check-seat.mjs`
 支持 `AP_CLIENT=<file>` 指定被测客户端文件，负向对照靠它；`check-seat.mjs` 用 `AP_DSH_DIR` 指向要对照的
 DSH checkout（未指定时取已安装版本中最新的一处，优先 `0.2.2-rc.5`）。该套件从宿主包里读字形表与 slot 规则：
-`0.2.2-rc.5` 把 slot 核心编译进了 `dsh-web-frontend` 的 dist，解析不到 `dsh-client-ui-slots` 时要改读前端包，
+`0.2.2-rc.5` 把 slot 核心编译进了 `dsh-web-frontend` 的 dist，解析不到 `dsh-client-ui-slots` 时要改读前端包；
+`0.3.0-rc.5` 的 `dsh-client-ui-slots` 则把核心放在 `lib/client.js`（`lib/index.js` 只是空的宿主入口），字形表每档含菜单和触发器两个图标。
 不能因此跳过宿主契约断言。夹具目录 `test/fixtures/` 由用例自建，已进 `.gitignore`。
 
 ## 加断言的规矩

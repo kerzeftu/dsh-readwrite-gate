@@ -40,6 +40,11 @@ const regs = []
 // Every read of the allowlist leaves through `commands.execute('/access-allow
 // list')`; counting there catches a read issued from any render's closure.
 let listReads = 0
+// The command log lets the promotion test prove the row's one click reached the
+// same host command the manual add path uses, not just a local state flip.
+const executed = []
+let failAdd = false
+let listText = '额外可读写文件（可读 2 项、可写 1 项） [allow: %2Ftmp%2Fa|rw\u0001%2Ftmp%2Fb|r\u0001%2Ftmp%2Fc|wd] [persist: memory:missing-storage-service]'
 // The session status store is the client-visible edge of a question panel: it
 // publishes the pending interaction while the dialog is up and drops it when
 // the answer is in. The control watches it because the gate asks through the
@@ -85,13 +90,23 @@ instance.apply({
     },
     commands: {
       execute: async (sid, line) => {
+        executed.push(line)
         if (typeof line === 'string' && line.startsWith('/access-allow list')) listReads += 1
-        return { ok: true, value: { result: { kind: 'success', text: '额外可读写文件（可读 2 项、可写 1 项） [allow: %2Ftmp%2Fa|rw\u0001%2Ftmp%2Fb|r\u0001%2Ftmp%2Fc|wd]' } } }
+        if (failAdd && typeof line === 'string' && line.startsWith('/access-allow add-write ')) {
+          return { ok: true, value: { result: { kind: 'error', text: '无法保存授权变更；未应用本次添加或撤销。' } } }
+        }
+        return { ok: true, value: { result: { kind: 'success', text: listText } } }
       },
     } },
 })
 const seat = regs.find((r) => r.key === 'conversation.input.right')
 const injected = seat.options.inject('s1')
+const firstList = await injected.listAllowed()
+check(
+  'the list action carries the storage state',
+  firstList.persistence?.mode === 'memory:missing-storage-service' && firstList.persistence.persistent === false,
+  JSON.stringify(firstList.persistence),
+)
 // The listing action must reach the host: the generated client rejects a call
 // that omits the declared business argument (the fixture throws the same text).
 const listedHome = await injected.listDirectory(null)
@@ -124,6 +139,21 @@ const texts = (node, out = []) => {
   const kids = node.props?.children
   for (const c of Array.isArray(kids) ? kids : kids === undefined ? [] : [kids]) texts(c, out)
   return out
+}
+const findActionButton = (node, label) => {
+  let hit = null
+  const walk = (current) => {
+    if (hit !== null || current === null || typeof current !== 'object') return
+    if (current.type === 'button') {
+      const kids = current.props?.children
+      const list = Array.isArray(kids) ? kids : [kids]
+      if (list.some((child) => typeof child === 'string' && child.includes(label))) hit = current
+    }
+    const kids = current.props?.children
+    for (const child of Array.isArray(kids) ? kids : kids === undefined ? [] : [kids]) walk(child)
+  }
+  walk(node)
+  return hit
 }
 const shown = [...texts(tree.closedTree), ...texts(tree.open2)].filter((s) => s.trim() !== '')
 say('panel text, as rendered:')
@@ -174,6 +204,57 @@ check('the add pair is wired to the box family', /startAdding\(family\)/.test(sr
 check('the add menu falls back to the in-app browser', /requestBrowser\(session\.sessionId, 'read'\)/.test(src))
 check('the in-app browser is offered when the system dialog is missing', /pickFallback/.test(src) && /无法打开目录选择器/.test(src) === false)
 check('the control injects the listing action', /listDirectory: async \(path\)/.test(src))
+// ---- persistence warning and one-click promotion ----
+check('the panel explains memory-only storage', shown.some((s) => s.includes(zh.persistenceMemory)), JSON.stringify(shown.slice(-8)))
+const memoryPersistence = { mode: 'memory:missing-storage-service', persistent: false, fault: false }
+slots[15] = { mode: 'profile', persistent: true, fault: false }
+cursor = 0
+const persistedTexts = texts(seat.component(props))
+check('a persistent backend shows no warning', !persistedTexts.some((s) => s.includes(zh.persistenceMemory)), JSON.stringify(persistedTexts.slice(-8)))
+slots[15] = { mode: 'fault', persistent: false, fault: true }
+cursor = 0
+const faultTexts = texts(seat.component(props))
+check('a storage fault is called out', faultTexts.some((s) => s.includes(zh.persistenceFault)), JSON.stringify(faultTexts.slice(-8)))
+slots[15] = memoryPersistence
+cursor = 0
+const promoteButton = findActionButton(tree.open2, zh.makeWritable)
+check('a read-only row gets the promotion button', promoteButton !== null)
+if (promoteButton !== null) {
+  const label = String(promoteButton.props['aria-label'])
+  check('the promotion button names its row', label.includes('/tmp/b'), label)
+  check('the promotion button is a real button', promoteButton.type === 'button' && promoteButton.props.type === 'button')
+  const before = executed.length
+  promoteButton.props.onClick()
+  cursor = 0
+  const busyTree = seat.component(props)
+  const busyButton = findActionButton(busyTree, zh.makeWritableBusy)
+  check(
+    'promotion requests exactly the row as a write',
+    executed.slice(before).filter((line) => line === '/access-allow add-write /tmp/b').length === 1,
+    JSON.stringify(executed.slice(before)),
+  )
+  check('promotion shows a busy label on that row', busyButton !== null)
+  check('promotion disables the button while saving', busyButton?.props.disabled === true)
+  for (let tick = 0; tick < 5; tick += 1) await new Promise((r) => setTimeout(r, 0))
+  cursor = 0
+  const settledTree = seat.component(props)
+  check('a successful promotion refreshes back to the normal label', findActionButton(settledTree, zh.makeWritable) !== null)
+  failAdd = true
+  const failBefore = executed.length
+  const readsBefore = listReads
+  const retryButton = findActionButton(settledTree, zh.makeWritable)
+  retryButton?.props.onClick()
+  for (let tick = 0; tick < 5; tick += 1) await new Promise((r) => setTimeout(r, 0))
+  cursor = 0
+  const failedTree = seat.component(props)
+  const failedTexts = texts(failedTree)
+  check('a failed promotion keeps its failure visible', failedTexts.some((s) => s.includes('无法保存授权变更')), JSON.stringify(failedTexts.slice(-8)))
+  check('a failed promotion keeps the row button for a retry', findActionButton(failedTree, zh.makeWritable) !== null)
+  check('a failed promotion does not pretend the read list changed', listReads === readsBefore, JSON.stringify({ listReads, readsBefore }))
+  check('the failed promotion still issued one request', executed.slice(failBefore).filter((line) => line.startsWith('/access-allow add-write ')).length === 1, JSON.stringify(executed.slice(failBefore)))
+  failAdd = false
+}
+slots[15] = memoryPersistence
 // ---- folder-browser fallback, driven through the real click handler ----
 // The system dialog is unavailable on machines without a native backend, so the
 // control falls back to the in-app browser. Its listing arrives asynchronously;

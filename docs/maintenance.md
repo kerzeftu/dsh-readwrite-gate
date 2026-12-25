@@ -13,7 +13,7 @@
 | 3 | 客户端能送达 | 用带 token 的地址取 boot 页，`grep readwrite-gate/client.js` | boot 载荷里出现本插件的 `client.js&rev=…` |
 | 4 | 座位仍由本插件接管 | `cordis_inspect_query` → `client Slots listSubTree {root:'conversation.input.permission'}` | occupants 里有本插件的 `{priority:-1, active:true}`，自带控件为 `active:false` |
 | 5 | 宿主契约没改名 | `host Service listService` | `permissionPresets`、`sandboxPolicy`、`tools`、`commands`、`userQuestions`、`systemPrompt` 都在；比对 `current`/`catalog`/`resolve` 的签名 |
-| 6 | 测试跟着版本 | `AP_DSH_DIR=<checkout> npm test` | 九套全过；`check-seat` 不再解析宿主包时应显式失败而不是静默跳过 |
+| 6 | 测试跟着版本 | `AP_DSH_DIR=<checkout> npm test` | 十套全过；`check-seat` 不再解析宿主包时应显式失败而不是静默跳过 |
 | 7 | 新增断言能鉴别 | 手工改坏被锁的行为 | 只有目标断言变红，恢复后重新全绿 |
 
 第 2 项要用**隔离端口**的临时 profile，不要动用户正在用的那个：宿主半只在启动时加载，重启用户实例会打断会话。
@@ -32,6 +32,13 @@
 最后一行是这套文档里最贵的教训：**注册成功不等于渲染成功**。控件在渲染期抛错会被 slot 的 error boundary 静默卸载，用户看到的是“这里什么都没有”。
 
 ## 版本特有的坑
+
+### `0.3.0-rc.5`
+
+- **slot 核心换了文件**：`@deepseek-ai/dsh-client-ui-slots/lib/client.js` 才有座位规则和“同优先级抛错”的错误文案，`lib/index.js` 只是空的宿主入口。`check-seat.mjs` 先读 `lib/client.js`，不要误把空入口当成宿主没有规则。该包的权限字形表现在每档含菜单和触发器两个图标，断言要按图标族计数而不是按出现次数。
+- **环境变量兜底回到 `workspace-write`**：`DSH_PERMISSION_MODE` 缺省时沙箱为 `workspace-write`，审批为 `ask`；读取路径以 `dsh-sandbox-policy` 为主。若用环境变量测试完全访问，仍须同时检查预设表能否匹配组合默认值。
+- **默认持久化是插件行为**：`grantPersistence` 缺省为 `profile`，使用当前 profile 的 `readwrite_gate_grants` 域。升级后先按[授权存储维护](grant-storage.md)核对后端边界；无法确认时在 profile 配置 `grantPersistence: memory`。面板和 `[persist: …]` 标记会显示降级或故障。
+- **`user/message` 以 `source.kind` 区分来源**：只有 `source.kind === 'user'` 的文本块触发引用自动加入；合成注入和日志回放不触发。引用解析使用 `session/event` 的实时事件，不读取会话日志。
 
 ### `0.2.2-rc.5`
 
@@ -67,7 +74,7 @@ AP_DSH_DIR=<dsh-dir> npm test
 1. **正常路径**：让 DSH 的插件管理功能安装；或 `dsh plugin --profile <p> add dsh-readwrite-gate`（该子命令把参数转给 pnpm）。发布新版本后重装即可。
 2. **npm 被 peer 冲突挡住时**：profile 里有其他插件固定了不同版本的 `@deepseek-ai/*` 时，`npm install` 会 `ERESOLVE` 退出。此时用 `rsync -a --exclude .git --exclude node_modules <repo>/ <profile>/node_modules/dsh-readwrite-gate/` 覆盖已安装目录，再确认 `node_modules/dsh-readwrite-gate/package.json` 的版本号是目标版本。
    - 这只是临时对齐：`npm install`、`npm ci` 或插件管理器的重装都可能把它换回仓库版本。
-   - 覆盖后必须核对三个运行文件的 md5 与仓库一致（`client.js`、`index.js`、`cordis.patch.yml`），否则“我改了但它没生效”会再次发生。
+   - 覆盖后必须核对四个运行文件的 md5 与仓库一致（`client.js`、`index.js`、`references.js`、`cordis.patch.yml`），否则“我改了但它没生效”会再次发生。
 
 ## 发版
 
@@ -81,7 +88,7 @@ AP_DSH_DIR=<dsh-dir> npm test
 
 - 代码：`git checkout <commit> -- <files>`，或从当轮备份目录 `cp -a` 回去。
 - 配置：`cordis.patch.yml` 的预设表是整体替换，回滚时要连同 profile 里的重复覆盖段一起对照，只回滚一边会得到“名字对了、沙箱不对”的混合状态。
-- 授权数据：默认存在内存里，重启即清空；启用 `protected-backend` 时见[授权存储维护](grant-storage.md)。
+- 授权数据：默认存在当前 profile 的授权存储域，设置 `grantPersistence: memory` 时只在内存里；恢复、撤销和回滚见[授权存储维护](grant-storage.md)。
 
 ## 已知的环境陷阱
 

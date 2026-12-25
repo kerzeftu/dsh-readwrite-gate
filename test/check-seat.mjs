@@ -220,8 +220,12 @@ if (HOST_PRESETS === undefined) {
   // a fourth. What must never change is that neither of our two presets has one
   // — that is the whole reason the seat is taken over.
   const glyphs = table.match(/PermissionIcon\w+/g) ?? []
+  // 0.3.0-rc.5 renders a menu and a trigger icon for each preset; older
+  // versions have one. Count the distinct preset icon families, not the
+  // occurrences, so the table-size assertion tracks the host's preset set.
+  const iconFamilies = new Set(glyphs.map((name) => name.replace(/(?:Regular|Medium)$/, ''))).size
   const expectsAuto = /AUTO_REVIEW_PRESET|PermissionIconAutoReviewRegular/.test(host)
-  check('host glyph table covers only its own presets', expectsAuto ? glyphs.length === 4 : glyphs.length === 3, `${glyphs.length}: ${table.slice(0, 120)}`)
+  check('host glyph table covers only its own presets', expectsAuto ? iconFamilies === 4 : iconFamilies === 3, `${iconFamilies}: ${table.slice(0, 120)}`)
   check('host glyph table has no entry for our two added presets', table !== '' && !table.includes('workspace-access') && !table.includes('no-access'))
   check('the shipped control renders no glyph outside that table', /permissionGlyphs\s*\.\s*get\(/.test(host))
   if (host.includes('host-configured names outside the design set get none')) {
@@ -234,7 +238,10 @@ if (HOST_PRESETS === undefined) {
 
 /* ---- the contract we rely on is the one the host actually implements ---- */
 {
-  const coreFile = hostFile('dsh-client-ui-slots', 'lib/index.js')
+  // 0.3.0-rc.5 ships the browser core in `lib/client.js`; `lib/index.js` is
+  // merely the empty host entry. Older versions keep the core in the web
+  // frontend bundle, which the fallback below still handles.
+  const coreFile = hostFile('dsh-client-ui-slots', 'lib/client.js')
   // 0.2.2-rc.5 compiles the slot core into the Web frontend instead of shipping
   // it as its own package: read the dist asset there before giving up.
   const frontendDir = join(DSH, 'node_modules/.pnpm')
@@ -253,7 +260,7 @@ if (HOST_PRESETS === undefined) {
     say('skip host core contract (no DSH checkout at ' + DSH + ')')
   } else {
   const coreLib = fs.readFileSync(source, 'utf8')
-  check('host core rejects a same-priority single-seat registration', /case\s*"single"\s*:\s*\{[\s\S]{0,320}already has a registration/.test(coreLib))
+  check('host core rejects a same-priority single-seat registration', /case\s*[`"']single[`"']\s*:\s*\{[\s\S]{0,420}already has a registration/.test(coreLib))
   const ascending = /\(\s*\w+\s*,\s*\w+\s*\)\s*=>\s*\(\s*\w+\.options\.priority\s*\?\?\s*0\s*\)\s*-\s*\(\s*\w+\.options\.priority\s*\?\?\s*0\s*\)/.test(coreLib)
   check('host core renders the lowest priority', coreLib.includes('lowest renders') && ascending)
   }

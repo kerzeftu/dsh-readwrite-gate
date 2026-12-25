@@ -38,7 +38,11 @@ const spec = {
  * and its configuration are outside every model tool's write authority.
  */
 export function selectGrantStorage({ facility, profileDirectory, mode }) {
-  if (mode !== 'protected-backend') return { reason: 'unverified-backend' }
+  // The profile's storage backend is the default: an explicit `memory` opts
+  // out, and the old `protected-backend` name remains accepted as an alias.
+  const requested = mode === undefined || mode === null ? 'profile' : mode
+  if (requested === 'memory') return { reason: 'memory-mode' }
+  if (requested !== 'profile' && requested !== 'protected-backend') return { reason: 'unknown-mode' }
   if (typeof facility?.open !== 'function') return { reason: 'missing-storage-service' }
   if (typeof profileDirectory !== 'string' || !isAbsolute(profileDirectory)) {
     return { reason: 'missing-profile-identity' }

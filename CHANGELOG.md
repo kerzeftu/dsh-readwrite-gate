@@ -2,6 +2,21 @@
 
 公开仓库：<https://github.com/kerzeftu/dsh-readwrite-gate>（MIT）。
 
+## 1.6.0 — 2026-12-26
+
+### Added
+- 用户消息中用 `@` 引用已存在的文件或目录时，自动把该路径加入本对话的只读列表；目录引用记为目录授权。缺失的路径、普通文本路径和非用户来源的消息不会自动授权。
+- “额外可读写文件”面板中，只读行新增“加入可写”按钮：一键把该路径加入写列，保留原读行；写入期间按钮禁用并显示“正在加入…”，失败时保留重试入口并显示原因。
+- 新增 `check-references.mjs` 测试套件，并扩充面板与宿主存储测试，覆盖引用自动授权、一键加入可写、默认持久化与降级提示。
+
+### Changed
+- 额外可读写列表默认保存到当前 profile 的授权存储域（`readwrite_gate_grants`），原对话重启后可恢复；设置 `grantPersistence: memory` 可退回仅本次运行。历史配置名 `protected-backend` 仍被接受，含义与 `profile` 相同。
+- `/access-allow list` 增加 `[persist: <mode>]` 标记，面板显示存储位置、降级为内存或存储故障的提示。
+- 适配 DSH `0.3.0-rc.5`：`check-seat.mjs` 兼容其 `dsh-client-ui-slots/lib/client.js` 位置和每档菜单/触发器双图标；0.2.x 的检查路径保持不变。
+
+### Docs
+- 更新配置、授权、存储维护与界面文档，说明默认持久化、内存退出方式、引用自动授权和“加入可写”按钮。
+
 ## Unreleased
 
 ### Docs

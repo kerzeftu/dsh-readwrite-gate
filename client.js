@@ -313,6 +313,11 @@ window.__ModuleLoader__.load({
       browsePlaces: '快捷位置',
       browseWslRoot: 'WSL 根目录',
       removeImpliedRead: '读由写隐含：这一下会连同写权限一起移除',
+      makeWritable: '加入可写',
+      makeWritableBusy: '正在加入…',
+      makeWritableScope: '该目录及其所有子项都会获得写权限',
+      persistenceMemory: '授权存储未启用：额外授权仅保存在本次运行中，重启后会丢失。',
+      persistenceFault: '授权存储不可用：本次运行内的更改无法保存，已恢复的授权可能已清空。',
       // These two are read through the locale binder rather than the t helper,
       // so a scan that only looks for the t helper misses them — keep them here.
       addAllowed: '额外可读文件',
@@ -373,6 +378,11 @@ window.__ModuleLoader__.load({
       browsePlaces: 'Quick places',
       browseWslRoot: 'WSL root',
       removeImpliedRead: 'Read is implied by write: this also removes the write permission',
+      makeWritable: 'Make writable',
+      makeWritableBusy: 'Adding…',
+      makeWritableScope: 'This folder and everything inside it become writable',
+      persistenceMemory: 'Storage is not enabled: extra grants live only in this run and are lost after a restart.',
+      persistenceFault: 'Storage is unavailable: changes in this run cannot be saved, and restored grants may have been cleared.',
       remove: 'Remove',
       // See the note in the Chinese dictionary: these are read through the
       // locale binder, so a scan for the t helper alone misses them.
@@ -485,6 +495,21 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Read the storage state out of one `/access-allow` reply. Only the
+     * composed profile route and the legacy protected name count as persistent;
+     * `memory` (with an optional reason) and `fault` explain a visible warning.
+     * @param text - the command's output text.
+     * @returns the storage state, or null when the host sent no marker.
+     */
+    function parsePersistenceMarker(text) {
+      if (typeof text !== 'string') return null
+      const match = /\[persist:\s*([^\]]+)\]/.exec(text)
+      if (match === null) return null
+      const mode = match[1].trim()
+      return { mode, persistent: mode === 'profile' || mode === 'protected-backend', fault: mode === 'fault' }
+    }
+
+    /**
      * The in-app folder browser, asked for from outside the composer control.
      *
      * The add menu registers on its own and cannot reach a mounted control's
@@ -545,6 +570,12 @@ window.__ModuleLoader__.load({
       // per Windows drive mounted under /mnt. The host offers no "list mounts"
       // call, so the drives are read as the children of /mnt, once per open.
       const [places, setPlaces] = React.useState(null)
+      // Persistence state from the list marker: null for an older host, otherwise
+      // the active mode or the memory/fault reason. Appended for the same reason.
+      const [persistence, setPersistence] = React.useState(null)
+      // The path whose one-click write promotion is in flight, so only that row
+      // shows a busy state and the same row cannot be submitted twice.
+      const [promoting, setPromoting] = React.useState(null)
       // Two request tickets: the allowlist read and the directory listing can
       // each be overtaken by a newer request, and a late answer must not land on
       // top of it (a stale read used to clear a fresh list, and a stale listing
@@ -585,6 +616,7 @@ window.__ModuleLoader__.load({
             if (result !== null && Array.isArray(result.entries)) {
               setEntries(result.entries)
               setError(result.failure ?? null)
+              setPersistence(result.persistence ?? null)
             } else if (typeof result === 'string') {
               setError(result)
             }
@@ -722,6 +754,29 @@ window.__ModuleLoader__.load({
             return refresh()
           })
           .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)))
+      }
+
+      /**
+       * Add write access to one readable row without opening the input or the
+       * folder chooser. A failed answer keeps the row and its button so the
+       * user can retry; only a successful answer refreshes the list.
+       * @param path - the row's stored path.
+       * @returns nothing.
+       */
+      const promote = (path) => {
+        if (promoting !== null) return
+        setError(null)
+        setPromoting(path)
+        Promise.resolve(props.addAllowed(path, 'write'))
+          .then((failure) => {
+            if (typeof failure === 'string' && failure !== '') {
+              setError(failure)
+              return undefined
+            }
+            return refresh()
+          })
+          .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)))
+          .then(() => setPromoting(null))
       }
 
       const remove = (path, family) => {
@@ -870,6 +925,9 @@ window.__ModuleLoader__.load({
               // A directory row ends with a separator, the same form the level
               // descriptions use, so the ellipsis cannot hide what it covers.
               const shown = row.directory === true && !row.path.endsWith('/') ? `${row.path}/` : row.path
+              const promoteLabel = row.directory === true
+                ? `${props.t('makeWritable')} ${shown} — ${props.t('makeWritableScope')}`
+                : `${props.t('makeWritable')} ${shown}`
               return h('div', {
                 key: row.path,
                 style: { display: 'flex', alignItems: 'center', gap: 6, padding: '4px 6px', borderRadius: 6, background: 'var(--dsw-alias-bg-layer-2)' },
@@ -879,6 +937,30 @@ window.__ModuleLoader__.load({
                   title: shown,
                   style: { flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12 },
                 }, shown),
+                // A read row that is not yet writable gets the one-click path
+                // to the same standing grant the write box's add action creates.
+                family === 'read' && row.write !== true
+                  ? h('button', {
+                    key: 'promote',
+                    type: 'button',
+                    disabled: promoting !== null,
+                    'aria-label': promoteLabel,
+                    'aria-busy': promoting === row.path,
+                    title: promoteLabel,
+                    onClick: () => promote(row.path),
+                    style: {
+                      border: '1px solid var(--dsw-alias-brand-primary)',
+                      background: 'transparent',
+                      cursor: promoting !== null ? 'not-allowed' : 'pointer',
+                      color: 'var(--dsw-alias-brand-primary)',
+                      borderRadius: 4,
+                      fontSize: 11,
+                      padding: '0 4px',
+                      whiteSpace: 'nowrap',
+                      opacity: promoting !== null && promoting !== row.path ? 0.5 : 1,
+                    },
+                  }, promoting === row.path ? props.t('makeWritableBusy') : props.t('makeWritable'))
+                  : null,
                 h('button', {
                   key: 'remove',
                   type: 'button',
@@ -953,6 +1035,20 @@ window.__ModuleLoader__.load({
             h('span', { key: 'count', style: { color: 'var(--dsw-alias-label-secondary)', fontWeight: 400 } }, `${list.length}`),
           ]),
           h('div', { key: 'hint', style: { marginTop: 4, color: 'var(--dsw-alias-label-secondary)', fontSize: 11, lineHeight: '16px' } }, props.t('allowHint')),
+          persistence !== null && persistence.persistent !== true
+            ? h('div', {
+              key: 'persistence',
+              role: persistence.fault === true ? 'alert' : 'status',
+              style: {
+                marginTop: 6,
+                color: persistence.fault === true
+                  ? 'var(--dsw-alias-state-error-primary)'
+                  : 'var(--dsw-alias-state-warn-primary)',
+                fontSize: 11,
+                lineHeight: '16px',
+              },
+            }, props.t(persistence.fault === true ? 'persistenceFault' : 'persistenceMemory'))
+            : null,
           familyBox('read', 'readBoxTitle', 'readBoxEmpty'),
           familyBox('write', 'writeBoxTitle', 'writeBoxEmpty'),
           error === null ? null : h('div', { key: 'error', role: 'alert', style: { marginTop: 8, color: 'var(--dsw-alias-state-error-primary)', fontSize: 11, whiteSpace: 'normal' } }, error),
@@ -1834,7 +1930,9 @@ window.__ModuleLoader__.load({
           const result = await runAllow(sessionId, '/access-allow list')
           if (result.failure !== null && result.failure !== undefined) return { failure: result.failure, entries: [] }
           const entries = parseAllowMarker(result.text)
-          return entries === null ? { failure: 'the host reply carried no allow list', entries: [] } : { entries }
+          return entries === null
+            ? { failure: 'the host reply carried no allow list', entries: [] }
+            : { entries, persistence: parsePersistenceMarker(result.text) }
         }
 
         ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
@@ -1854,7 +1952,7 @@ window.__ModuleLoader__.load({
             statusStore: ctx.uiSession?.sessionStatus,
             listAllowed: async () => {
               const listed = await listAllowed(sessionId)
-              return { entries: listed.entries, failure: listed.failure }
+              return { entries: listed.entries, failure: listed.failure, persistence: listed.persistence ?? null }
             },
             addAllowed: async (path, family) => (await runAllow(sessionId, `/access-allow ${family === 'write' ? 'add-write' : 'add'} ${path}`)).failure,
             removeAllowed: async (path, family) => (await runAllow(sessionId, `/access-allow ${family === 'read' ? 'remove-read' : family === 'write' ? 'remove-write' : 'remove'} ${path}`)).failure,

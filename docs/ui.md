@@ -59,8 +59,9 @@
 分上下两框：读在上、写在下，各自计数、空态、✕，各自一对「选择目录… / 手动输入路径」按钮。
 
 - 每行显示绝对路径（`title` 悬停看全路径，长路径省略号）+ 族标记（读 / 写 / 读写）+ ✕。
+- 读栏中只有读取权限的行额外显示“加入可写”按钮。点击后调用 `add-write`，原读行保留；该路径变为读写后按钮消失。请求期间按钮禁用并显示“正在加入…”，失败时按钮恢复并附原因。已在写栏的路径不再显示按钮。
 - 数据来源：宿主 `/access-allow list` 输出里的 `[allow: …]` 标记，字段以 `\x01` 分隔，形如 `percentEncodedPath|flags`，
-  flags 是 `r`/`w`/`rw` 再拼 `d`（目录）。无竖线的旧字段按只读处理。
+  flags 是 `r`/`w`/`rw` 再拼 `d`（目录）。无竖线的旧字段按只读处理。输出中的 `[persist: …]` 标记显示存储位置，例如 `profile`、`memory:memory-mode`、`memory:missing-storage-service` 或 `fault`；非 `profile` 时面板栏头附一行提示。
 - 目录浏览器是内置回退：宿主 `directoryPicker` 在本机只有 `browse` 能力（没有 zenity/kdialog），
   `pick` 必失败，所以先试原生、失败回退到内置浏览器；盘符快捷入口读 `/mnt` 单字母目录。
 - 手动输入走 `normalizeUserPath`：剥引号、`~`/`$HOME`、`file://`、相对路径按工作区根、`..`、Windows 盘符映射。
@@ -69,7 +70,7 @@
 
 1. **请求代次**：目录浏览与列表刷新各自持有 `listingTicket` / `refreshTicket`，过期响应直接丢弃。
    否则“先发的写目录请求晚到”会把 family 改回写，用户以为在读框选目录，实际授的是写。
-2. **hook 顺序**：`if (currentValue === undefined) return null` 必须放在所有 hook 之后。
+2. **hook 顺序**：`if (currentValue === undefined) return null` 必须放在所有 hook 之后；新增的持久化与“加入写”状态追加在既有状态之后。
    projection 从 `undefined` 变有效时 hook 数量变化会让 React 抛错。
 
 ## 完全访问确认弹窗
