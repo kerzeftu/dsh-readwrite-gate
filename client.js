@@ -1904,6 +1904,24 @@ window.__ModuleLoader__.load({
         ctx.effect(() => () => catalog.dispose(), 'readwrite-gate catalog directory')
 
         /**
+         * Current DSH releases provide the session status store as the nested
+         * service `uiSession.sessionStatus`. Reading that service through
+         * `ctx.uiSession` trips the inject guard unless it is declared in the
+         * plugin's top-level inject list, and older releases do not provide it
+         * as a service at all, so declaring it there would stop the plugin from
+         * loading. `ctx.get` reads it without the guard when it exists; the
+         * old `uiSession.sessionStatus` property remains the fallback.
+         */
+        const sessionStatusStore = () => {
+          try {
+            const nested = typeof ctx.get === 'function' ? ctx.get('uiSession.sessionStatus') : undefined
+            return nested ?? ctx.uiSession?.sessionStatus
+          } catch {
+            return undefined
+          }
+        }
+
+        /**
          * Run one `/access-allow` line and return its output text.
          * @param sessionId - the session whose list is read or changed.
          * @param line - the command line, including the leading slash.
@@ -1949,7 +1967,7 @@ window.__ModuleLoader__.load({
             // gate opened has been answered. Read lazily: the service may be
             // absent in a headless session, and the control then simply never
             // gets the notification.
-            statusStore: ctx.uiSession?.sessionStatus,
+            statusStore: sessionStatusStore(),
             listAllowed: async () => {
               const listed = await listAllowed(sessionId)
               return { entries: listed.entries, failure: listed.failure, persistence: listed.persistence ?? null }

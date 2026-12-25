@@ -2,6 +2,12 @@
 
 公开仓库：<https://github.com/kerzeftu/dsh-readwrite-gate>（MIT）。
 
+## 1.6.1 — 2026-12-26
+
+### Fixed
+- 修复 DSH `0.3.0-rc.5` 下“额外可读文件”按钮不从 composer 显示的问题：该版本把会话状态存储注册为嵌套服务 `uiSession.sessionStatus`，并强制校验服务注入声明；插件的右侧文件控件直接读取 `ctx.uiSession?.sessionStatus` 时抛出 `cannot get property "uiSession.sessionStatus" without inject`，被 slot error boundary 吞掉后整个控件空白。现在改由 `ctx.get('uiSession.sessionStatus')` 安全读取，旧版 `uiSession.sessionStatus` 属性保留回退，同时不把该嵌套服务列为顶层硬依赖，兼容 `0.2.2-rc.5` 等旧版本。
+- `test/check-panel.mjs` 新增回归模拟：按 `0.3.0-rc.5` 的注入守卫构造假 `uiSession`，直接读取嵌套属性会使测试失败；并校验该服务通过 `ctx.get` 读取且不在顶层 inject 硬依赖中。
+
 ## 1.6.0 — 2026-12-26
 
 ### Added

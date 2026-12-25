@@ -56,10 +56,28 @@ const statusStore = {
   subscribe(listener) { statusListeners.add(listener); return () => { statusListeners.delete(listener) } },
 }
 const notifyStatus = () => { for (const listener of [...statusListeners]) listener() }
+// DSH 0.3.0-rc.5 guards nested service reads: `ctx.uiSession.sessionStatus`
+// throws unless `uiSession.sessionStatus` sits in the plugin's top-level inject
+// list, which older DSH releases cannot provide. The nested service is reached
+// through `ctx.get` instead, and `uiSession.sessionStatus` stays the fallback
+// for older releases. Mirror both shapes here so a direct read fails the suite.
+const declaresNestedStatus = () => {
+  const inject = instance.inject
+  return Array.isArray(inject)
+    ? inject.includes('uiSession.sessionStatus')
+    : Boolean(inject && Object.prototype.hasOwnProperty.call(inject, 'uiSession.sessionStatus'))
+}
+const guardedUiSession = {
+  get sessionStatus() {
+    if (!declaresNestedStatus()) throw new Error('cannot get property "uiSession.sessionStatus" without inject')
+    return statusStore
+  },
+}
 instance.apply({
   effect(fn) { const d = fn(); return d ?? (() => {}) },
   locale: { register: () => () => {}, bind: () => (k) => zh[k] ?? k }, on() {},
-  uiSession: { sessionStatus: statusStore },
+  get(name) { return name === 'uiSession.sessionStatus' ? statusStore : undefined },
+  uiSession: guardedUiSession,
   slots: { inject(k, cb) { regs.push({ key: k, ...cb() }); return () => {} }, register: (o, c) => ({ options: o, component: c }) },
   commandUi: { register() { return () => {} } }, sessions: { binding: () => undefined },
   remote: { $on: () => () => {}, permissionPresets: { catalog: async () => ({ ok: true, value: { options: [] } }) },
@@ -204,6 +222,12 @@ check('the add pair is wired to the box family', /startAdding\(family\)/.test(sr
 check('the add menu falls back to the in-app browser', /requestBrowser\(session\.sessionId, 'read'\)/.test(src))
 check('the in-app browser is offered when the system dialog is missing', /pickFallback/.test(src) && /无法打开目录选择器/.test(src) === false)
 check('the control injects the listing action', /listDirectory: async \(path\)/.test(src))
+const topInjectBlock = src.match(/inject:\s*\[([\s\S]*?)\n\s*\],/)?.[1] ?? ''
+check(
+  'the nested status service is read through ctx.get, not a hard inject requirement',
+  /ctx\.get\('uiSession\.sessionStatus'\)/.test(src) && !/'uiSession\.sessionStatus'/.test(topInjectBlock),
+  JSON.stringify(topInjectBlock.slice(0, 200)),
+)
 // ---- persistence warning and one-click promotion ----
 check('the panel explains memory-only storage', shown.some((s) => s.includes(zh.persistenceMemory)), JSON.stringify(shown.slice(-8)))
 const memoryPersistence = { mode: 'memory:missing-storage-service', persistent: false, fault: false }
