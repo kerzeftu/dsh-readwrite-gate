@@ -2,6 +2,11 @@
 
 公开仓库：<https://github.com/kerzeftu/dsh-readwrite-gate>（MIT）。
 
+## 1.6.3 — 2026-12-26
+
+### Changed
+- composer 中的「额外可读写文件」触发器保留纯图标，并在文件夹右下角显示额外路径数量角标（等宽数字，0 也显示）；文件夹图标略放大到 16px。
+
 ## 1.6.2 — 2026-12-26
 
 ### Changed

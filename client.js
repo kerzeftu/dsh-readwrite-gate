@@ -1212,9 +1212,33 @@ window.__ModuleLoader__.load({
           // emoji cannot be sized and aligned with the neighbouring SVG, and
           // mixing an emoji with inline SVG is what made the two neighbours look
           // unrelated. This one is the solid folder described above.
-          h('span', { key: 'icon', 'aria-hidden': true, style: { display: 'inline-flex' } }, ModeSymbol('readable')),
-          // The trigger is icon-only to keep the composer compact; the title
-          // and aria-label still name it for hover and assistive technology.
+          h('span', { key: 'icon', style: { position: 'relative', display: 'inline-flex' } }, [
+            ModeSymbol('readable', 16),
+            h('span', {
+              key: 'badge',
+              style: {
+                position: 'absolute',
+                right: -4,
+                bottom: -2,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                minWidth: 12,
+                height: 12,
+                padding: '0 3px',
+                boxSizing: 'border-box',
+                borderRadius: 999,
+                background: 'var(--dsw-alias-button-primary-fill)',
+                color: 'var(--dsw-alias-label-primary-foreground)',
+                fontSize: 9,
+                fontWeight: 600,
+                lineHeight: '12px',
+                fontVariantNumeric: 'tabular-nums',
+              },
+            }, `${list.length}`),
+          ]),
+          // The trigger is icon-only apart from the count badge; title and
+          // aria-label still name the control for hover and assistive technology.
         ]),
         panel === null ? null : portal(panel),
         browser === null ? null : portal(browser),

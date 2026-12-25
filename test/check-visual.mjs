@@ -229,10 +229,20 @@ const folderShapes = allowIcon?.props?.children ?? []
 const folderFills = folderShapes.map((shape) => shape?.props?.fill)
 check('the readable-files symbol is a solid two-tone folder', folderShapes.length === 2 && folderShapes.every((shape) => shape.type === 'path' && shape.props.stroke === 'none'), JSON.stringify(folderFills))
 check('the folder keeps its own colours, not a theme accent', folderFills.length === 2 && new Set(folderFills).size === 2 && folderFills.every((fill) => /^#[0-9a-f]{6}$/i.test(String(fill))), JSON.stringify(folderFills))
-// The composer control is icon-only: the visible words were removed on request,
-// while the title and accessible name still identify the control.
+// The composer control is icon-only apart from its corner count badge: the
+// visible words were removed on request, while the title and accessible name
+// still identify the control.
 check('the readable-files trigger shows no visible label', !texts(allowTrigger).some((s) => s.includes('额外可读')), JSON.stringify(texts(allowTrigger)))
 check('the readable-files trigger keeps its accessible name', allowTrigger.props?.['aria-label'] === zh.allowEntry && allowTrigger.props?.title === zh.allowTitle, JSON.stringify({ title: allowTrigger.props?.title, aria: allowTrigger.props?.['aria-label'] }))
+const allowBadge = walk(allowTrigger).find((n) => n.props?.key === 'badge')
+check('the readable-files trigger shows the count as a corner badge',
+  allowBadge !== undefined
+    && /^\d+$/.test(String(texts(allowBadge)[0]))
+    && allowBadge.props.style.position === 'absolute'
+    && allowBadge.props.style.borderRadius === 999
+    && allowBadge.props.style.fontVariantNumeric === 'tabular-nums',
+  JSON.stringify(allowBadge?.props?.style))
+check('the readable-files folder is slightly larger than the mode glyph', allowIcon?.props?.width === 16 && allowIcon?.props?.height === 16, JSON.stringify({ width: allowIcon?.props?.width, height: allowIcon?.props?.height }))
 check('no control sets a per-mode font size', !/fontSize:\s*11\.5/.test(src) && !src.includes('letterSpacing'))
 check('the control type table exists once', (src.match(/const CONTROL_TYPE = \{/g) ?? []).length === 1)
 
@@ -306,6 +316,6 @@ const shortAccent = (accent) => accent.replace(/^var\(--/, '').replace(/, #[0-9a
 say(`\n  mode geometry: ${triggerGeometries[0]}`)
 say(`  accents: ${Object.entries(seen).map(([k, v]) => `${k}=${shortAccent(v.accent)}`).join('  ')}`)
 say(`  yellows: light ${JSON.stringify(light)} · dark ${JSON.stringify(dark)}`)
-say(`  readable-files: solid folder ${folderFills.join(' / ')} · icon-only trigger`)
+say(`  readable-files: solid folder ${folderFills.join(' / ')} · icon + corner count badge`)
 say(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURE(S)`)
 process.exit(failures === 0 ? 0 : 1)

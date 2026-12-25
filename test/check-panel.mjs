@@ -179,7 +179,7 @@ for (const s of shown) say('   ' + JSON.stringify(s))
 say('')
 for (const want of ['额外可读写文件', '额外可读文件/目录', '额外可写文件/目录', '移除', '选择目录…', '手动输入路径', '输入文件或目录的完整路径', '添加'])
   check('panel shows: ' + want, shown.some((s) => s.includes(want)))
-// The trigger is icon-only; the long explanatory copy is gone.
+// The trigger is an icon plus its corner count badge; the long copy is gone.
 const visibleChildren = (node, out = []) => {
   if (typeof node === 'string') { out.push(node); return out }
   if (node === null || node === undefined || typeof node !== 'object') return out
@@ -197,12 +197,15 @@ const collectNodes = (node) => {
 collectNodes(tree.open2)
 const openTrigger = allNodes.find((n) => n.type === 'button' && n.props?.title === zh.allowTitle)
 const visibleTriggerTexts = openTrigger === undefined ? [] : visibleChildren(openTrigger)
+const triggerBadge = allNodes.find((n) => n.props?.key === 'badge')
 check(
-  'the trigger is icon-only and keeps its accessible name',
+  'the trigger shows only its count badge and keeps its accessible name',
   openTrigger !== undefined
     && openTrigger.props?.['aria-label'] === zh.allowEntry
     && !visibleTriggerTexts.some((s) => s.includes('额外可读'))
-    && visibleTriggerTexts.length === 0,
+    && visibleTriggerTexts.length === 1
+    && /^\d+$/.test(visibleTriggerTexts[0])
+    && triggerBadge?.props?.style?.position === 'absolute',
   JSON.stringify({ visible: visibleTriggerTexts, aria: openTrigger?.props?.['aria-label'] }),
 )
 const openPanel = allNodes.find((n) => n.props?.role === 'dialog' && n.props?.['aria-label'] === zh.allowTitle)

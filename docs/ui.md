@@ -29,7 +29,7 @@
 
 - 几何与宿主原控件一致：`font-size: 13px`、`font-weight: 500`、高 28px、`gap: 4px`、`padding: 0 4px 0 8px`。
 - 每档一个强调色（`MODES[value].accent`），名字与颜色取同一个 `option.value`，不会错行。
-- 「额外可读写文件」用 Windows 风格的实心双色文件夹图标（`#e8a33c` / `#ffc94c`）；输入框中的触发器只显示图标（计数在展开面板标题里），不显示文字标签，`title` / `aria-label` 仍保留完整中文名。
+- 「额外可读写文件」用 Windows 风格的实心双色文件夹图标（`#e8a33c` / `#ffc94c`）；输入框中的触发器只显示 16px 的文件夹图标和右下角数字角标，不显示文字标签，`title` / `aria-label` 仍保留完整中文名。展开面板标题里也显示计数。
 
 配色总表（`MODES`）：
 
