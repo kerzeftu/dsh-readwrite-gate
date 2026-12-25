@@ -292,9 +292,8 @@ window.__ModuleLoader__.load({
       // because the locale service falls back to the key itself.
       allowEntry: '额外可读写文件',
       allowTitle: '额外可读写文件',
-      allowHint: '上面一框是本对话额外可读的路径，下面一框是额外可写的路径：写权限自带读，所以可写路径也会出现在读框里。以 / 结尾的行是目录，覆盖其下全部文件与子目录。读框的 ✕ 会整行移除（读写一起来的会一起撤销），写框的 ✕ 只撤销写；撤销后再次访问会重新询问。',
-      readBoxTitle: '额外可读文件',
-      writeBoxTitle: '额外可写文件',
+      readBoxTitle: '额外可读文件/目录',
+      writeBoxTitle: '额外可写文件/目录',
       readBoxEmpty: '还没有额外可读的文件或目录。',
       writeBoxEmpty: '还没有额外可写的文件或目录。',
       allowPlaceholder: '输入文件或目录的完整路径（Windows 盘符写法如 C:\\Users\\me 也可）',
@@ -320,7 +319,7 @@ window.__ModuleLoader__.load({
       persistenceFault: '授权存储不可用：本次运行内的更改无法保存，已恢复的授权可能已清空。',
       // These two are read through the locale binder rather than the t helper,
       // so a scan that only looks for the t helper misses them — keep them here.
-      addAllowed: '额外可读文件',
+      addAllowed: '额外可读文件/目录',
       addAllowedHint: '添加仅允许读取的文件或目录',
       remove: '移除',
     }
@@ -357,9 +356,8 @@ window.__ModuleLoader__.load({
       // Mirrors the Chinese dictionary key for key; see the note there.
       allowEntry: 'Extra readable and writable files',
       allowTitle: 'Extra readable and writable files',
-      allowHint: 'The upper box lists the paths this conversation may also read, the lower box those it may also write: a write always includes its read, so writable paths appear in the read box too. A row ending in / is a folder and covers every file and subfolder inside it. The read box ✕ removes the whole row (a write is revoked with its read); the write box ✕ revokes only the write, and the next access asks again.',
-      readBoxTitle: 'Extra readable files',
-      writeBoxTitle: 'Extra writable files',
+      readBoxTitle: 'Extra readable files/folders',
+      writeBoxTitle: 'Extra writable files/folders',
       readBoxEmpty: 'No extra readable files or folders yet.',
       writeBoxEmpty: 'No extra writable files or folders yet.',
       allowPlaceholder: 'Full path of a file or folder (a Windows path such as C:\\Users\\me works too)',
@@ -386,7 +384,7 @@ window.__ModuleLoader__.load({
       remove: 'Remove',
       // See the note in the Chinese dictionary: these are read through the
       // locale binder, so a scan for the t helper alone misses them.
-      addAllowed: 'Extra readable files',
+      addAllowed: 'Extra readable files/folders',
       addAllowedHint: 'Add a file or folder that stays readable',
     }
 
@@ -1030,11 +1028,13 @@ window.__ModuleLoader__.load({
           zIndex: 1100,
           color: 'var(--dsw-alias-label-primary)',
         } }, [
-          h('div', { key: 'title', style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 12, fontWeight: 600 } }, [
+          // The heading uses the same 7px horizontal inset as the cards below
+          // (1px border + 6px padding), so the label and count line up with the
+          // box headings rather than the panel edge.
+          h('div', { key: 'title', style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '0 7px', fontSize: 12, fontWeight: 600 } }, [
             h('span', { key: 'label' }, props.t('allowTitle')),
             h('span', { key: 'count', style: { color: 'var(--dsw-alias-label-secondary)', fontWeight: 400 } }, `${list.length}`),
           ]),
-          h('div', { key: 'hint', style: { marginTop: 4, color: 'var(--dsw-alias-label-secondary)', fontSize: 11, lineHeight: '16px' } }, props.t('allowHint')),
           persistence !== null && persistence.persistent !== true
             ? h('div', {
               key: 'persistence',
@@ -1186,6 +1186,7 @@ window.__ModuleLoader__.load({
           ref: triggerRef,
           type: 'button',
           title: props.t('allowTitle'),
+          'aria-label': props.t('allowEntry'),
           'aria-haspopup': 'dialog',
           'aria-expanded': open,
           onClick: openPanel,
@@ -1212,11 +1213,8 @@ window.__ModuleLoader__.load({
           // mixing an emoji with inline SVG is what made the two neighbours look
           // unrelated. This one is the solid folder described above.
           h('span', { key: 'icon', 'aria-hidden': true, style: { display: 'inline-flex' } }, ModeSymbol('readable')),
-          // Only the symbol keeps the readable-side accent: the label is text,
-          // and coloured text here read as if the control itself were a state.
-          // `label-secondary` is the tone the shipped composer triggers use.
-          h('span', { key: 'label', style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--dsw-alias-label-secondary)' } }, props.t('allowEntry')),
-          h('span', { key: 'count', style: { color: 'var(--dsw-alias-label-tertiary)', fontSize: 11, fontWeight: 500 } }, `${list.length}`),
+          // The trigger is icon-only to keep the composer compact; the title
+          // and aria-label still name it for hover and assistive technology.
         ]),
         panel === null ? null : portal(panel),
         browser === null ? null : portal(browser),

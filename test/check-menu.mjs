@@ -123,7 +123,7 @@ for (const [label, impl, want] of cases) {
   bindingImpl = project({ currentValue: 'workspace-access' })
   const { rows } = synthesize(session)
   check('restricted level offers exactly one row', rows.length === 1)
-  check('row label is the Chinese name', rows[0]?.label === '额外可读文件', JSON.stringify(rows[0]?.label))
+  check('row label is the Chinese name', rows[0]?.label === '额外可读文件/目录', JSON.stringify(rows[0]?.label))
   check('row name is ASCII (no host collision surface)', /^[\x20-\x7e]+$/.test(contribution.name), contribution.name)
   check('row name is not a host command', !HOST_COMMANDS.includes(contribution.name), contribution.name)
 }

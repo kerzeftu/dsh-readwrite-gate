@@ -177,8 +177,40 @@ const shown = [...texts(tree.closedTree), ...texts(tree.open2)].filter((s) => s.
 say('panel text, as rendered:')
 for (const s of shown) say('   ' + JSON.stringify(s))
 say('')
-for (const want of ['额外可读写文件', '额外可读文件', '额外可写文件', '上面一框', '移除', '选择目录…', '手动输入路径', '输入文件或目录的完整路径', '添加'])
+for (const want of ['额外可读写文件', '额外可读文件/目录', '额外可写文件/目录', '移除', '选择目录…', '手动输入路径', '输入文件或目录的完整路径', '添加'])
   check('panel shows: ' + want, shown.some((s) => s.includes(want)))
+// The trigger is icon-only; the long explanatory copy is gone.
+const visibleChildren = (node, out = []) => {
+  if (typeof node === 'string') { out.push(node); return out }
+  if (node === null || node === undefined || typeof node !== 'object') return out
+  const kids = node.props?.children
+  for (const child of Array.isArray(kids) ? kids : kids === undefined ? [] : [kids]) visibleChildren(child, out)
+  return out
+}
+const allNodes = []
+const collectNodes = (node) => {
+  if (node === null || node === undefined || typeof node !== 'object') return
+  allNodes.push(node)
+  const kids = node.props?.children
+  for (const child of Array.isArray(kids) ? kids : kids === undefined ? [] : [kids]) collectNodes(child)
+}
+collectNodes(tree.open2)
+const openTrigger = allNodes.find((n) => n.type === 'button' && n.props?.title === zh.allowTitle)
+const visibleTriggerTexts = openTrigger === undefined ? [] : visibleChildren(openTrigger)
+check(
+  'the trigger is icon-only and keeps its accessible name',
+  openTrigger !== undefined
+    && openTrigger.props?.['aria-label'] === zh.allowEntry
+    && !visibleTriggerTexts.some((s) => s.includes('额外可读'))
+    && visibleTriggerTexts.length === 0,
+  JSON.stringify({ visible: visibleTriggerTexts, aria: openTrigger?.props?.['aria-label'] }),
+)
+const openPanel = allNodes.find((n) => n.props?.role === 'dialog' && n.props?.['aria-label'] === zh.allowTitle)
+const panelChildren = openPanel === undefined ? [] : openPanel.props.children
+const panelOrder = Array.isArray(panelChildren) ? panelChildren : [panelChildren]
+const titleRow = panelOrder.find((node) => visibleChildren(node).includes(zh.allowTitle))
+check('the panel drops the long hint copy', !shown.some((s) => s.includes('上面一框') || s.includes('upper box lists')))
+check('the panel title row aligns with the cards below', titleRow?.props?.style?.padding === '0 7px', JSON.stringify(titleRow?.props?.style))
 check('no raw key survives in the panel', !shown.some((s) => /^(allow|enter|pick|remove|confirm)[A-Z]/.test(s)), JSON.stringify(shown))
 check('the two host entries are listed', shown.includes('/tmp/a') && shown.includes('/tmp/b'), JSON.stringify(shown))
 // A legacy marker field is read-only, so every fixture row is readable. A write
@@ -188,7 +220,7 @@ check('the two host entries are listed', shown.includes('/tmp/a') && shown.inclu
 // copies of every box.
 const openShown = texts(tree.open2)
 const countIn = (list, want) => list.filter((s) => s === want).length
-const writeAt = openShown.findIndex((s) => s === '额外可写文件')
+const writeAt = openShown.findIndex((s) => s === '额外可写文件/目录')
 const readBox = openShown.slice(0, writeAt)
 const writeBox = openShown.slice(writeAt)
 // A `d` flag marks a directory entry, which the panel shows with a trailing

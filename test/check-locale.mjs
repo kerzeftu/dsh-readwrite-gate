@@ -104,16 +104,25 @@ for (const preset of ['workspace-access', 'danger-full-access']) {
   const tree = fileSeat.component({ sessionId: 's1', locked: false, t: (k) => zh[k] ?? k, useProjection: () => ({ currentValue: preset }), usePermissionCatalog: (sel) => sel(catalog), ...fileInjected })
   react.runEffects()
   const shown = texts(tree)
-  const label = shown.find((s) => s.includes('额外可读')) ?? null
   const wanted = '额外可读写文件'
-  check(`${preset}: the button is labelled in Chinese`, label === wanted, `${JSON.stringify(label)} vs ${JSON.stringify(wanted)} :: ${JSON.stringify(shown)}`)
+  const stack = [tree]
+  let button = null
+  while (stack.length > 0 && button === null) {
+    const node = stack.pop()
+    if (node === null || typeof node !== 'object') continue
+    if (node.type === 'button' && node.props?.['aria-label'] === wanted) button = node
+    const kids = node.props?.children
+    for (const child of Array.isArray(kids) ? kids : kids === undefined ? [] : [kids]) stack.push(child)
+  }
+  check(`${preset}: the icon-only button has the Chinese accessible name`, button !== null && button.props?.title === wanted, `${JSON.stringify(button?.props?.['aria-label'])} / ${JSON.stringify(button?.props?.title)} :: ${JSON.stringify(shown)}`)
+  check(`${preset}: the button shows no visible text label`, !shown.some((s) => s.includes('额外可读')), JSON.stringify(shown))
   check(`${preset}: no raw key survives in the rendered text`, !shown.some((s) => /^(allow|enter|pick|remove)[A-Z]/.test(s)), JSON.stringify(shown))
   say('       button text: ' + JSON.stringify(shown))
 }
 say('')
 for (const locale of ['zh', 'en']) {
   const dict = locale === 'zh' ? zh : en
-  say(`  ${locale}  allowEntry = ${JSON.stringify(dict.allowEntry)}  |  hint = ${JSON.stringify(dict.allowHint.slice(0, 28))}…`)
+  say(`  ${locale}  allowEntry = ${JSON.stringify(dict.allowEntry)}`)
 }
 say(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`)
 process.exit(failures ? 1 : 0)
