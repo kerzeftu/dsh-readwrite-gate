@@ -58,14 +58,15 @@ next()  ── 放行给工具执行；写入随后仍受平台沙箱约束
 4. **委派会话的写切片**：派发者声明的写入范围优先于继承来的级别，越界直接拒绝（`refusalBeyondScope`），不弹页。
 5. **该族 scope 是 `none`** ⇒ 拒绝（`level-scope`）；opaque 且无路径的“写”例外跳过（那一档的沙箱本来就拒一切写）。
 6. **对话授权命中**（`grantedBy`）⇒ 放行，不再询问。
-7. **有区外路径**：scope 是 `anywhere` 直接放行；否则**弹授权页**。回答 `allow-once`/`allow-always` 后**重新解析级别**，若用户在此期间收窄到 `none` 或该族 `scope: none`，仍拒绝。
+7. **有区外路径**：scope 是 `anywhere` 直接放行；否则先取该调用者本次提交的申请理由，没有理由直接拒绝（`reason-required`）并提示调用 `request_access`；有理由则**弹授权页**并显示理由。回答 `allow-once`/`allow-always` 后**重新解析级别**，若用户在此期间收窄到 `none` 或该族 `scope: none`，仍拒绝。
 8. **全部路径都在工作区内**：`opaquePolicy: deny` 且读 + opaque + `scope: workspace` 时拒绝（`unknown-paths`），默认策略不拒。
 
-拒绝文案统一由 `refusal(kind, detail, cause)` 生成，`cause` ∈ `level-none` / `level-scope` / `unavailable` / `unknown-paths` / `rejected`。文案会原样出现在工具结果里，格式被测试锁定，改动需要同步测试。
+拒绝文案统一由 `refusal(kind, detail, cause)` 生成，`cause` ∈ `level-none` / `level-scope` / `unavailable` / `unknown-paths` / `rejected` / `reason-required`。文案会原样出现在工具结果里，格式被测试锁定，改动需要同步测试。
 
 ## 宿主半注册了什么
 
 - `tools/pre-execute` 瀑布：唯一强制入口。
+- `tools.register({ name: 'request_access', … })`：登记申请理由，仅按调用者与类型排入下一次授权弹窗；不授予权限。
 - `commands.register({ name: 'access-allow', … })`：`list / add / add-write / remove / remove-read / remove-write / clear`。
 - 每个 agent 一个 `systemPrompt.section({ name: 'access:permission-level', order: 60 })`：把当前级别与“已授予的额外路径”告诉模型，避免它反复试探。
 - 事件：`agent/created`（挂提示词）、`agent/disposed`（只清待答队列）、`session/disposed`（清该会话全部缓存）、`session/event`（从新的用户消息中提取 `@` 引用并追加读授权）。
@@ -79,7 +80,8 @@ next()  ── 放行给工具执行；写入随后仍受平台沙箱约束
 | `liveGrants` | session id | `Map<path, { read, write, directory }>` | 会话销毁时删除；`agent/disposed` **不**删（见下） |
 | `readAllow` | session id | `string[]`（手动 `add`、面板添加和引用自动加入的读白名单） | 会话销毁；默认随授权快照恢复，`memory` 模式仅内存；配置项 `allow` 是种子 |
 | `askQueues` | session id | 待答授权请求的队列 | agent/session 销毁 |
-| `canonicalCache` | 路径 | canonical 化结果 | 全局，容量 4096 后清空 |
+| `accessReasons` | agent（WeakMap） | 待用的申请理由，按 `read` / `write` 各一条队列 | 理由被弹窗消费完或 agent 不可达 |
+| `canonicalCache` | 路径 | canonical 化结果 | 当前事件循环轮次结束即清空 |
 
 两个容易踩的点：
 

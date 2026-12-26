@@ -920,9 +920,14 @@ window.__ModuleLoader__.load({
           rows.length === 0
             ? h('div', { key: 'empty', style: { marginTop: 4, color: 'var(--dsw-alias-label-secondary)', fontSize: 12 } }, props.t(emptyKey))
             : h('div', { key: 'rows', style: { marginTop: 6, display: 'flex', flexDirection: 'column', gap: 2 } }, rows.map((row) => {
-              // A directory row ends with a separator, the same form the level
-              // descriptions use, so the ellipsis cannot hide what it covers.
-              const shown = row.directory === true && !row.path.endsWith('/') ? `${row.path}/` : row.path
+              // A directory row ends with the separator its own spelling uses,
+              // the same form the level descriptions use, so the ellipsis
+              // cannot hide what it covers.
+              const rowWindows = /^[A-Za-z]:[\\/]/.test(row.path) || row.path.startsWith('\\\\')
+                || (row.path.includes('\\') && !row.path.includes('/'))
+              const shown = row.directory === true && !/[\\/]$/.test(row.path)
+                ? `${row.path}${rowWindows ? '\\' : '/'}`
+                : row.path
               const promoteLabel = row.directory === true
                 ? `${props.t('makeWritable')} ${shown} — ${props.t('makeWritableScope')}`
                 : `${props.t('makeWritable')} ${shown}`
@@ -1418,10 +1423,9 @@ window.__ModuleLoader__.load({
       // sits below, after every hook, so the hook order never depends on whether
       // that projection has settled yet.
       const served = catalog !== null && Array.isArray(catalog.options) ? catalog.options : []
-      const known = new Set(served.map((option) => option.value))
-      const options = served.length === 0
-        ? FALLBACK_OPTIONS
-        : served.concat(FALLBACK_OPTIONS.filter((option) => !known.has(option.value)))
+      // A settled catalog is the whole truth: presets it no longer offers stay
+      // out of the list instead of being resurrected from the fallback table.
+      const options = served.length === 0 ? FALLBACK_OPTIONS : served
       const current = options.find((option) => option.value === currentValue)
       const shown = pick !== null && options.some((option) => option.value === pick) ? pick : currentValue
       const shownOption = options.find((option) => option.value === shown) ?? current
@@ -2081,7 +2085,7 @@ window.__ModuleLoader__.load({
                 // The system dialog where one exists; otherwise the composer
                 // control opens its own browser, because this menu has no React
                 // state of its own to render one from.
-                Promise.resolve(ctx.remote.directoryPicker.pick())
+                return Promise.resolve(ctx.remote.directoryPicker.pick())
                   .then((result) => {
                     if (!result.ok) throw new Error(result.error.message)
                     const path = result.value

@@ -9,6 +9,7 @@
 import {
   classifyPathForm,
   containsPath,
+  directoryOf,
   fileUrlPath,
   foldPath,
   normalizeUserPath,
@@ -88,6 +89,17 @@ check('a drive-relative word is refused by the panel too',
   normalizeUserPath('C:work', { windows: true }).reason, 'drive-relative')
 check('a POSIX backslash survives a manual entry',
   normalizeUserPath('/home/user/a\\b').path, '/home/user/a\\b')
+
+// ---------------------------------------------------------------- directoryOf
+check('a POSIX file names its directory', directoryOf('/opt/dir/file.txt', { windows: false }), '/opt/dir')
+check('a POSIX backslash stays a filename character', directoryOf('/opt/dir\\name/file.txt', { windows: false }), '/opt/dir\\name')
+check('a trailing POSIX separator marks a directory', directoryOf('/opt/dir/', { windows: false }), '/opt/dir')
+check('a Windows file names its directory', directoryOf('C:\\dir\\file.txt', { windows: true }), 'C:\\dir')
+check('a Windows slash works too', directoryOf('C:/dir/file.txt', { windows: true }), 'C:/dir')
+check('a trailing Windows separator marks a directory', directoryOf('C:\\dir\\', { windows: true }), 'C:\\dir')
+check('a Windows drive root keeps its separator', directoryOf('C:\\', { windows: true }), 'C:\\')
+check('a Windows drive root with a slash keeps its separator', directoryOf('C:/', { windows: true }), 'C:\\')
+check('a Windows path is recognised without an explicit option', directoryOf('C:\\dir\\file.txt'), 'C:\\dir')
 
 say(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`)
 process.exit(failures ? 1 : 0)

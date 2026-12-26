@@ -105,16 +105,21 @@ if (process.argv.length > 2) {
 }
 
 function host({ mode = 'protected-backend', omitPersistence = false, readFails = false, writeFails = false,
+  openFailures = 0, loadFailures = 0, allow = undefined,
   profile = absolute('opt', 'profile-a'), duringPut, storageFacility } = {}) {
-  let hook, command, cleanup, disposeSession, sessionEvent
+  let hook, command, cleanup, disposeSession, sessionEvent, requestAccess
   let preset = 'work'
   let answer = '不允许'
   let opens = 0
   const facility = storageFacility ?? { async open() {
     opens++
+    if (openFailures > 0) { openFailures--; throw new Error('unreadable medium') }
     if (readFails) throw new Error('unreadable medium')
     return { async close() {}, table: () => ({
-      get: (key) => records.get(key),
+      get: (key) => {
+        if (loadFailures > 0) { loadFailures--; throw new Error('temporary load failure') }
+        return records.get(key)
+      },
       async put(key, value) {
         if (writeFails) throw new Error('unwritable medium')
         await duringPut?.()
@@ -134,19 +139,28 @@ function host({ mode = 'protected-backend', omitPersistence = false, readFails =
       sessions: { get: (key) => key === parent.id ? parent : undefined },
     }[name] },
     commands: { register(definition) { command = definition.handler } },
+    tools: { register(definition) { requestAccess = definition } },
     userQuestions: { ask: async ({ questions }) => ({ answers: [{ id: questions[0].id, selected: [answer] }] }) },
     permissionPresets: { current: () => preset },
     sandboxPolicy: { resolve: () => ({ workspaceRoot: absolute('home', 'user', 'project'), mode: 'workspace-write' }) },
-  }, { levels: {
+  }, { allow, levels: {
     work: { level: 'workspace', readScope: 'workspace', writeScope: 'workspace' },
     off: { level: 'none', readScope: 'none', writeScope: 'none' },
   }, ...(omitPersistence ? {} : { grantPersistence: mode }) })
   return {
+    async call(session, name, args) {
+      const agent = { session }
+      if (requestAccess !== undefined) {
+        await requestAccess.execute({ kind: 'read', reason: '因为测试需要访问工作区外的文件。' }, { agent })
+        await requestAccess.execute({ kind: 'write', reason: '因为测试需要修改工作区外的文件。' }, { agent })
+      }
+      return hook({ agent, name, arguments: args }, () => ({ kind: 'allow' }))
+    },
     async read(session, path = outside) {
-      return (await hook({ agent: { session }, name: 'read', arguments: { file_path: path } }, () => ({ kind: 'allow' }))).kind
+      return (await this.call(session, 'read', { file_path: path })).kind
     },
     async write(session, path) {
-      return (await hook({ agent: { session }, name: 'write', arguments: { file_path: path } }, () => ({ kind: 'allow' }))).kind
+      return (await this.call(session, 'write', { file_path: path })).kind
     },
     command: (session, rawInput) => command({ agent: { session }, rawInput }),
     userText(session, text) {
@@ -246,6 +260,24 @@ assert.match((await instance.command(parent, 'list')).text, /\[persist: fault\]/
 assert.equal(await instance.read(parent), 'deny')
 instance.answer('该对话中总是可以访问')
 assert.equal(await instance.read(parent), 'deny')
+await instance.close()
+instance = host({ readFails: true, allow: [manualPath] })
+assert.equal(await instance.read(parent, manualPath), 'allow',
+  'a configured allow entry still works when storage cannot be read')
+await instance.close()
+
+// A saved grant is available again once a transient storage failure clears.
+instance = host()
+instance.answer('该对话中总是可以访问')
+assert.equal(await instance.read(parent), 'allow')
+await instance.close()
+instance = host({ openFailures: 1 })
+assert.equal(await instance.read(parent), 'deny')
+assert.equal(await instance.read(parent), 'allow', 'a failed storage open is retried')
+await instance.close()
+instance = host({ loadFailures: 1 })
+assert.equal(await instance.read(parent), 'deny')
+assert.equal(await instance.read(parent), 'allow', 'a failed storage load is retried')
 await instance.close()
 instance = host({ mode: 'memory' })
 assert.equal(await instance.read(parent), 'deny')

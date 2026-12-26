@@ -63,7 +63,12 @@ export function createGrantStorage({ facility, namespace }) {
   }
   async function table() {
     if (closed) throw new Error('Authorization storage is closed')
-    opening ??= Promise.resolve().then(() => facility.open(spec))
+    opening ??= Promise.resolve().then(() => facility.open(spec)).catch((error) => {
+      // A failed open is not an answer about the data: let a later call try
+      // again instead of pinning every session to the first failure.
+      opening = undefined
+      throw error
+    })
     const domain = await opening
     if (closed) throw new Error('Authorization storage is closed')
     return domain.table('sessions')

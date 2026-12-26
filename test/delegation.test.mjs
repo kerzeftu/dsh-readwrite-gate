@@ -53,13 +53,15 @@ const childForged = {
 }
 
 const handlers = new Map()
+let parentPreset = 'workspace-write-access'
+let requestAccess
 const ctx = {
   on(type, handler) { handlers.set(type, handler) },
   get(name) {
     if (name === 'agents') return { get: (id) => (id === 'p1' ? { session: parent } : undefined) }
     return undefined
   },
-  tools: { register() {}, restrict() {} },
+  tools: { register(definition) { requestAccess = definition }, restrict() {} },
   commands: { register() {} },
   systemPrompt: { section: () => () => {} },
   userQuestions: { ask: async () => ({ answers: [{ selected: ['deny'] }] }) },
@@ -67,7 +69,7 @@ const ctx = {
     current(session) {
       // A delegated session must never be asked for its own preset: it has none.
       if (session.header?.origin === 'subagent') throw new Error('child consulted its own preset')
-      return 'workspace-write-access'
+      return parentPreset
     },
     catalog: () => [],
     set() {},
@@ -81,6 +83,7 @@ const ctx = {
 apply(ctx, {
   levels: {
     'workspace-write': { level: 'workspace', readScope: 'workspace', writeScope: 'anywhere', preset: 'workspace-write-access', label: '工作区可写' },
+    'full-access': { level: 'full', readScope: 'anywhere', writeScope: 'anywhere', preset: 'danger-full-access', label: '完全访问' },
   },
   defaultLevel: 'none',
 })
@@ -91,7 +94,12 @@ assert.equal(typeof gate, 'function', 'the plugin must register the pre-execute 
 /** Drive the gate once; returns `{ allowed, reason }`. */
 async function call(session, name, args) {
   let passed = false
-  const result = await gate({ agent: { session }, name, arguments: args, signal: undefined }, () => { passed = true; return NEXT })
+  const agent = { session }
+  if (requestAccess !== undefined) {
+    await requestAccess.execute({ kind: 'read', reason: '因为测试需要访问工作区外的文件。' }, { agent })
+    await requestAccess.execute({ kind: 'write', reason: '因为测试需要修改工作区外的文件。' }, { agent })
+  }
+  const result = await gate({ agent, name, arguments: args, signal: undefined }, () => { passed = true; return NEXT })
   return { allowed: passed || result === NEXT, reason: result?.reason ?? '' }
 }
 
@@ -121,6 +129,17 @@ await allowed(childForged, 'write', { file_path: 'README.md', content: 'x' }, 'a
 
 // 3. The parent conversation itself is unaffected by the child's declaration.
 await allowed(parent, 'write', { file_path: 'README.md', content: 'x' }, 'parent write')
+
+// 3b. Full access fills both scopes as anywhere; the delegated write slice
+// still narrows writes, but it does not turn an unrestricted read into a
+// workspace-only read.
+parentPreset = 'danger-full-access'
+await allowed(child, 'read', { file_path: '/opt/full-delegated/read.txt' }, 'full-access child reads outside despite its write slice')
+await allowed(child, 'write', { file_path: 'src/full.js', content: 'x' }, 'full-access child writes inside its slice')
+await refused(child, 'write', { file_path: '/opt/full-delegated/out.txt', content: 'x' },
+  'full-access child write outside the slice', '越界写入')
+await allowed(parent, 'read', { file_path: '/opt/full-delegated/read.txt' }, 'full-access parent reads outside')
+parentPreset = 'workspace-write-access'
 
 // 4. An opaque command is judged by the directory its own `cd` moved into, and a
 //    URL is an address, not a filesystem path.

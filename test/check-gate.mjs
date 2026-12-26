@@ -6,12 +6,12 @@
  * level table straight out of the shipped `cordis.patch.yml` so the test fails
  * if the patch file and the code ever disagree.
  */
-import { mkdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { apply, grantQuestionId } from '../index.js'
+import { apply, displayPath, grantQuestionId, parseGrantId } from '../index.js'
 import { analyzeShell, normalizeUserPath } from '../functions.js'
 
 /** The repository root, so the suite runs from any checkout. */
@@ -98,6 +98,7 @@ let askCount = 0
 let lastDialog = undefined
 const handlers = new Map()
 const commands = new Map()
+const tools = new Map()
 const session = { id: 'sess-1', snapshotEvents: () => [] }
 const agent = { session }
 
@@ -106,6 +107,7 @@ const ctx = {
   effect: () => () => {},
   systemPrompt: { section: () => () => {} },
   commands: { register: (definition) => { commands.set(definition.name, definition) } },
+  tools: { register: (definition) => { tools.set(definition.name, definition) } },
   permissionPresets: {
     current: () => currentPreset,
     catalog: () => ({ presets: [] }),
@@ -127,12 +129,24 @@ apply(ctx, { levels, presetLevels, defaultLevel, treatReadOnlyAsNoAccess: treatR
 const gate = handlers.get('tools/pre-execute')
 if (gate === undefined) throw new Error('plugin registered no tools/pre-execute handler')
 const next = async () => ({ kind: 'allow', via: 'next' })
+const requestAccess = tools.get('request_access')
+if (requestAccess === undefined) throw new Error('plugin registered no request_access tool')
+const DEFAULT_REASON = '因为当前任务必须访问工作区外的目标文件，这是完成用户请求所必需的最小权限。'
 
-async function run(preset, name, args) {
+async function submitReason(targetAgent, kind, reason) {
+  return requestAccess.execute({ kind, reason }, { agent: targetAgent })
+}
+
+async function run(preset, name, args, options = {}) {
+  const callAgent = options.agent ?? { session }
   currentPreset = preset
   askCount = 0
   lastDialog = undefined
-  return gate({ agent, name, arguments: args }, next)
+  if (options.reason !== false) {
+    await submitReason(callAgent, 'read', options.readReason ?? DEFAULT_REASON)
+    await submitReason(callAgent, 'write', options.writeReason ?? DEFAULT_REASON)
+  }
+  return gate({ agent: callAgent, name, arguments: args }, next)
 }
 const read = (path) => ['read', { file_path: path }]
 const write = (path) => ['write', { file_path: path, content: 'x' }]
@@ -144,6 +158,99 @@ async function verdict(preset, spec) {
   const result = await run(preset, spec[0], spec[1])
   return result?.kind
 }
+
+/* ------------------------------------------------------- request_access --- */
+
+check('plugin registers request_access', requestAccess?.name, 'request_access')
+check('request_access requires kind and reason',
+  requestAccess?.parameters?.required, ['kind', 'reason'])
+check('request_access kind only allows read or write',
+  requestAccess?.parameters?.properties?.kind?.enum, ['read', 'write'])
+const reasonFailure = async (args, targetAgent = { session }) => {
+  try {
+    await requestAccess.execute(args, { agent: targetAgent })
+    return ''
+  } catch (error) {
+    return String(error?.message ?? error)
+  }
+}
+check('request_access rejects an unknown kind',
+  (await reasonFailure({ kind: 'delete', reason: 'x' })).includes('kind'), true)
+check('request_access rejects a blank reason',
+  (await reasonFailure({ kind: 'read', reason: '   ' })).includes('reason'), true)
+check('request_access rejects an overlong reason',
+  (await reasonFailure({ kind: 'read', reason: '长'.repeat(501) })).includes('500'), true)
+check('request_access explains accepted kinds in its result',
+  (await submitReason({ session }, 'write', '需要修改区外文件')).includes('修改'), true)
+const requestAccessCall = await gate({
+  agent: { session },
+  name: 'request_access',
+  arguments: { kind: 'read', reason: '先登记一条理由' },
+}, next)
+check('request_access itself passes through the pre-execute gate', requestAccessCall?.kind, 'allow')
+
+dialogAnswer = '不允许'
+const missingReason = await run('workspace-access', ...read(OUTSIDE), { reason: false })
+check('an outside read without a reason is denied', missingReason?.kind, 'deny')
+check('a missing reason opens no dialog', askCount, 0)
+check('a missing reason tells the model to call request_access',
+  String(missingReason?.reason).includes('缺少申请理由') && String(missingReason?.reason).includes('request_access'), true)
+check('the missing-reason refusal names the right kind', String(missingReason?.reason).includes('kind="read"'), true)
+
+const readReason = '项目说明文件在工作区外，必须先读取它才能继续用户要求的核对。'
+const reasonReadAgent = { session }
+await submitReason(reasonReadAgent, 'read', readReason)
+const readWithReason = await run('workspace-access', ...read(OUTSIDE), { agent: reasonReadAgent, reason: false })
+check('a reason lets the read reach the dialog', [readWithReason?.kind, askCount], ['deny', 1])
+check('the read dialog displays the submitted reason',
+  lastDialog?.detail.includes(`**申请理由**\n\n    ${readReason}`), true)
+
+const reasonWriteAgent = { session }
+await submitReason(reasonWriteAgent, 'write', '修改这个配置是为了完成用户要求的发布设置。')
+await run('workspace-write', ...write(OUTSIDE), { agent: reasonWriteAgent, reason: false })
+check('a write reason reaches the modification dialog', lastDialog?.header, '请求修改授权')
+check('the write dialog displays the submitted reason',
+  lastDialog?.detail.includes('**申请理由**\n\n    修改这个配置是为了完成用户要求的发布设置。'), true)
+
+const wrongKindAgent = { session }
+await submitReason(wrongKindAgent, 'write', '只想修改')
+const wrongKind = await run('workspace-access', ...read(OUTSIDE), { agent: wrongKindAgent, reason: false })
+check('a write reason does not admit an outside read', [wrongKind?.kind, askCount], ['deny', 0])
+check('the wrong-kind refusal points at the read request tool',
+  String(wrongKind?.reason).includes('kind="read"'), true)
+
+const onceAgent = { session }
+await submitReason(onceAgent, 'read', '只够一次弹窗使用的理由')
+await run('workspace-access', ...read(OUTSIDE), { agent: onceAgent, reason: false })
+check('a read reason is attached to the first dialog',
+  lastDialog?.detail.includes('只够一次弹窗使用的理由'), true)
+const reasonSpent = await run('workspace-access', ...read(OTHER_OUTSIDE), { agent: onceAgent, reason: false })
+check('a reason is consumed by exactly one dialog', [reasonSpent?.kind, askCount], ['deny', 0])
+check('the consumed reason must be submitted again',
+  String(reasonSpent?.reason).includes('request_access'), true)
+
+const queueAgent = { session }
+await submitReason(queueAgent, 'read', '排队理由一')
+await submitReason(queueAgent, 'read', '排队理由二')
+await run('workspace-access', ...read(OUTSIDE), { agent: queueAgent, reason: false })
+check('queued reasons are used in submission order (first)',
+  lastDialog?.detail.includes('排队理由一'), true)
+await run('workspace-access', ...read(OTHER_OUTSIDE), { agent: queueAgent, reason: false })
+check('queued reasons are used in submission order (second)',
+  lastDialog?.detail.includes('排队理由二'), true)
+
+const multilineAgent = { session }
+await submitReason(multilineAgent, 'read', '第一行\n**伪造标题**')
+await run('workspace-access', ...read(OUTSIDE), { agent: multilineAgent, reason: false })
+check('line breaks in a reason stay literal in the dialog',
+  lastDialog?.detail.includes('第一行\\u000a**伪造标题**'), true)
+
+const insideNoReason = await run('workspace-access', ...read(INSIDE), { reason: false })
+check('inside access needs no reason', [insideNoReason?.kind, askCount], ['allow', 0])
+const fullNoReason = await run('danger-full-access', ...read(OUTSIDE), { reason: false })
+check('full access needs no reason', [fullNoReason?.kind, askCount], ['allow', 0])
+currentPreset = 'workspace-access'
+dialogAnswer = '不允许'
 
 // 无权限: nothing at all, and no dialog is ever opened.
 check('no-access read inside', await verdict('no-access', read(INSIDE)), 'deny')
@@ -573,6 +680,9 @@ try {
   check('no-access prompt forbids probing rather than inviting an upgrade', permissionPrompt().includes('不要用工具调用探测权限'), true)
   currentPreset = 'read-only'
   check('read-only prompt forbids triggering write approval', permissionPrompt().includes('不要尝试写入或用工具调用触发写权限请求'), true)
+  currentPreset = 'workspace-access'
+  check('workspace-access prompt explains the request_access reason step',
+    permissionPrompt().includes('request_access') && permissionPrompt().includes('申请理由'), true)
   currentPreset = 'workspace-write'
   check('workspace-write prompt does not add the restricted-tier guidance', permissionPrompt().includes('最小权限'), false)
   currentPreset = 'danger-full-access'
@@ -642,6 +752,31 @@ check('an unmounted drive stays a windows path', norm('Z:\\nope', { windowsMount
 check('a UNC path is not taken for a drive', norm('\\\\server\\share\\x', { windowsMounts: MOUNTS })?.mapped, undefined)
 check('without a mount table a drive path is unchanged', norm('C:\\Users\\me')?.path, 'C:\\Users\\me')
 check('on a native windows host nothing is remapped', norm('C:\\Users\\me', { windows: true, windowsMounts: MOUNTS })?.path, 'C:\\Users\\me')
+check('a POSIX directory row gets a slash', displayPath('/opt/ap-dir', true), '/opt/ap-dir/')
+check('a POSIX directory row keeps an existing slash', displayPath('/opt/ap-dir/', true), '/opt/ap-dir/')
+check('a Windows directory row gets a backslash', displayPath('C:\\ap\\dir', true), 'C:\\ap\\dir\\')
+check('a Windows directory row keeps an existing backslash', displayPath('C:\\ap\\dir\\', true), 'C:\\ap\\dir\\')
+check('a Windows directory row with a slash gets a backslash', displayPath('C:\\ap\\dir/', true), 'C:\\ap\\dir\\')
+check('a file row gets no separator', displayPath('/opt/ap-file.txt', false), '/opt/ap-file.txt')
+
+// A standing grant is encoded in the question id and decoded again when the
+// conversation is replayed. Version 2 carries the flags as JSON so paths with
+// separators, bars, and control characters cannot blur into each other.
+const grantId = grantQuestionId('gate-test/', 'read', [
+  { path: '/opt/a|b\u0001c', directory: false },
+  { path: 'C:\\ap\\dir', directory: true },
+])
+check('a grant id round-trips structured entries', parseGrantId(grantId, 'gate-test/'), {
+  kind: 'read',
+  dirs: [{ path: '/opt/a|b\u0001c', directory: false }, { path: 'C:\\ap\\dir', directory: true }],
+})
+const legacyGrantId = `gate-test/write|${encodeURIComponent('/opt/old/\u0001C:\\old\\')}`
+check('a legacy grant id still decodes', parseGrantId(legacyGrantId, 'gate-test/'), {
+  kind: 'write',
+  dirs: [{ path: '/opt/old', directory: true }, { path: 'C:\\old', directory: true }],
+})
+check('a malformed v2 grant id is rejected', parseGrantId(
+  `gate-test/read|${encodeURIComponent('{"version":2,"dirs":[{"path":3}]}')}`, 'gate-test/'), undefined)
 
 // The command accepts those same shapes, records the canonical path, and says
 // out loud when the target does not exist yet.
@@ -727,6 +862,29 @@ check('dd input is a read path', analyzer('dd if=/etc/passwd of=/dev/null').read
 check('a copy source is read, not written', [analyzer('cp /etc/passwd out').readPaths, analyzer('cp /etc/passwd out').writePaths], [['/etc/passwd'], ['out']])
 check('a file url resolves to its path', analyzer('curl file:///etc/passwd').readPaths, ['/etc/passwd'])
 
+// Package-manager scripts and unlisted package/git subcommands are opaque
+// writes, so they cannot run past a read-only or workspace-write gate.
+const npmTest = analyzer('npm test')
+check('npm test is an opaque write', [npmTest.mayWrite, npmTest.opaque, npmTest.writePaths], [true, true, ['.']])
+check('npm ls stays a read-only query', [analyzer('npm ls').mayWrite, analyzer('npm ls').kind], [false, 'read'])
+check('npm --version is read-only', [analyzer('npm --version').mayWrite, analyzer('npm --version').kind], [false, 'read'])
+check('npm version without an operand is read-only', analyzer('npm version').mayWrite, false)
+check('npm version patch writes', analyzer('npm version patch').mayWrite, true)
+check('npm pkg get stays read-only', analyzer('npm pkg get name').mayWrite, false)
+check('npm pkg set writes', [analyzer('npm pkg set name=x').mayWrite, analyzer('npm pkg set name=x').opaque], [true, true])
+check('yarn version --patch writes', analyzer('yarn version --patch').mayWrite, true)
+check('git --version is read-only', [analyzer('git --version').mayWrite, analyzer('git --version').kind], [false, 'read'])
+const gitOutput = analyzer('git diff --output=/opt/out.patch')
+check('git --output writes the named file', [gitOutput.mayWrite, gitOutput.writePaths], [true, ['/opt/out.patch']])
+check('git --output=- stays read-only', analyzer('git diff --output=-').mayWrite, false)
+check('pnpm unknown subcommand writes', analyzer('pnpm run build').mayWrite, true)
+check('pnpm install writes', analyzer('pnpm install').mayWrite, true)
+check('npm --prefix keeps the target', analyzer('npm --prefix /opt/proj test').writePaths, ['/opt/proj'])
+check('npx is an opaque write', [analyzer('npx eslint .').mayWrite, analyzer('npx eslint .').opaque], [true, true])
+check('git clone is a write', analyzer('git clone /opt/repo').mayWrite, true)
+check('git status stays read-only', [analyzer('git status').mayWrite, analyzer('git status').kind], [false, 'read'])
+check('git branch without -d still writes', analyzer('git branch topic').mayWrite, true)
+
 // A relative path in an outside working directory is not a temp path.
 check('an outside workdir relative read asks', await verdict('workspace-access', ['bash', { command: 'cat ./secret.txt', workdir: '/opt/private' }]), 'deny')
 check('the outside workdir relative read was asked', askCount, 1)
@@ -745,6 +903,32 @@ try {
   check('a symlink escape write is denied', await verdict('workspace-write', write(`${linkPath}/ap-escape.txt`)), 'deny')
 } finally {
   try { unlinkSync(linkPath) } catch {}
+}
+
+// The realpath memo is scoped to one synchronous turn, so moving a symlink
+// between two tool calls is seen by the very next call instead of waiting for
+// a timer to expire.
+{
+  const cacheLink = `${ROOT}/ap-cache-link`
+  const cacheIn = `${ROOT}/ap-cache-in`
+  const cacheOut = `${ROOT}/../ap-cache-out`
+  mkdirSync(cacheIn, { recursive: true })
+  mkdirSync(cacheOut, { recursive: true })
+  try { unlinkSync(cacheLink) } catch {}
+  try {
+    symlinkSync(cacheIn, cacheLink)
+    dialogAnswer = '不允许'
+    check('a link to an inside directory reads as inside',
+      await verdict('workspace-access', read(`${cacheLink}/note.txt`)), 'allow')
+    unlinkSync(cacheLink)
+    symlinkSync(cacheOut, cacheLink)
+    check('a link moved outside is denied on the next call',
+      await verdict('workspace-access', read(`${cacheLink}/note.txt`)), 'deny')
+  } finally {
+    try { unlinkSync(cacheLink) } catch {}
+    rmSync(cacheIn, { recursive: true, force: true })
+    rmSync(cacheOut, { recursive: true, force: true })
+  }
 }
 
 // Removing a grant the log replayed used to throw, and the removal used to be

@@ -134,10 +134,11 @@ function absolutePathOf(path, base) {
   return folded
 }
 
-/** How long one realpath answer is reused, so a moved symlink is noticed. */
-const CANONICAL_TTL_MS = 2000
-
-/** Real paths seen recently, so one tool call's symlink resolution is not repeated. */
+/**
+ * Real paths resolved during one synchronous turn of the event loop. The map
+ * lives for that turn only, so a symlink moved between tool calls is seen by
+ * the next call without waiting for a cache timer.
+ */
 const canonicalCache = new Map()
 
 /**
@@ -151,9 +152,8 @@ const canonicalCache = new Map()
  */
 function canonicalPathOf(path) {
   if (typeof path !== 'string' || path === '') return path
-  const now = Date.now()
   const cached = canonicalCache.get(path)
-  if (cached !== undefined && now - cached.at < CANONICAL_TTL_MS) return cached.value
+  if (cached !== undefined) return cached
   if (canonicalCache.size > 4096) canonicalCache.clear()
   let result = path
   try {
@@ -167,7 +167,8 @@ function canonicalPathOf(path) {
       if (real !== parent) result = join(real, basename(path))
     }
   }
-  canonicalCache.set(path, { value: result, at: now })
+  canonicalCache.set(path, result)
+  if (canonicalCache.size === 1) queueMicrotask(() => canonicalCache.clear())
   return result
 }
 
@@ -211,7 +212,40 @@ export function normalizeConfig(raw) {
  * @returns the display form.
  */
 export function displayPath(path, directory) {
-  return directory === true && !path.endsWith('/') ? `${path}/` : path
+  if (directory !== true || typeof path !== 'string') return path
+  const windows = isWindowsPath(path)
+  if (windows) {
+    const trimmed = path.replace(/[\\/]+$/, '')
+    return trimmed === '' ? path : `${trimmed}\\`
+  }
+  return path.endsWith('/') ? path : `${path}/`
+}
+
+/** Whether a stored path is written in Windows form. */
+function isWindowsPath(path) {
+  return /^[A-Za-z]:[\\/]/.test(path) || path.startsWith('\\\\')
+    || (path.includes('\\') && !path.includes('/'))
+    || (process.platform === 'win32' && !path.startsWith('/'))
+}
+
+/** Remove trailing separators for the spelling of path, keeping its root. */
+function trimTrailingPathSeparators(path) {
+  const windows = isWindowsPath(path)
+  const trimmed = path.replace(windows ? /[\\/]+$/ : /\/+$/, '')
+  if (trimmed === '') return '/'
+  if (windows && /^[A-Za-z]:$/.test(trimmed)) return `${trimmed}\\`
+  return trimmed
+}
+
+/** Whether the path text itself ends in a directory separator. */
+function endsWithPathSeparator(path) {
+  return isWindowsPath(path) ? /[\\/]$/.test(path) : path.endsWith('/')
+}
+
+/** Append the platform separator of path to a display directory row. */
+export function displayRowPath(path) {
+  if (typeof path !== 'string' || path === '' || endsWithPathSeparator(path)) return path
+  return `${path}${isWindowsPath(path) ? '\\' : '/'}`
 }
 
 /** Why one typed path could not be normalized, in the command's own vocabulary. */
@@ -274,8 +308,11 @@ export function answerOf(chosen, kind) {
  * @returns the question id.
  */
 export function grantQuestionId(prefix, kind, dirs) {
-  const encoded = dirs.map((dir) => (dir.directory === true ? `${dir.path}/` : dir.path))
-  return `${prefix}${kind}|${encodeURIComponent(encoded.join('\u0001'))}`
+  const payload = {
+    version: 2,
+    dirs: dirs.map((dir) => ({ path: dir.path, directory: dir.directory === true })),
+  }
+  return `${prefix}${kind}|${encodeURIComponent(JSON.stringify(payload))}`
 }
 
 /**
@@ -302,11 +339,27 @@ export function parseGrantId(questionId, prefix) {
   } catch {
     return undefined
   }
+  if (decoded.startsWith('{"version":2,"dirs":')) {
+    try {
+      const payload = JSON.parse(decoded)
+      if (payload === null || payload.version !== 2 || !Array.isArray(payload.dirs)) return undefined
+      const dirs = payload.dirs.map((dir) => {
+        if (dir === null || typeof dir !== 'object' || typeof dir.path !== 'string'
+          || dir.path === '' || (dir.directory !== undefined && typeof dir.directory !== 'boolean')) {
+          throw new TypeError('Invalid grant entry')
+        }
+        return { path: dir.path, directory: dir.directory === true }
+      })
+      return { kind, dirs }
+    } catch {
+      return undefined
+    }
+  }
   const dirs = decoded
     .split('\u0001')
     .filter((entry) => entry !== '')
     .map((entry) => {
-      const directory = entry.endsWith('/')
+      const directory = entry.endsWith('/') || entry.endsWith('\\')
       return { path: directory && entry.length > 1 ? entry.slice(0, -1) : entry, directory }
     })
   return { kind, dirs }
@@ -400,6 +453,11 @@ export function apply(ctx, config = {}) {
   const askQueues = new Map()
   /** Per-conversation read allowlist, keyed by session id; in-process by design. */
   const readAllow = new Map()
+  /**
+   * Reasons the model submitted for the next outside-access dialog, keyed by
+   * calling agent and then family. A reason is consumed by exactly one dialog.
+   */
+  const accessReasons = new WeakMap()
   const storage = selectGrantStorage({
     facility: ctx.get?.('storageDomain'),
     profileDirectory: ctx.get?.('profileContext')?.dir,
@@ -428,21 +486,27 @@ export function apply(ctx, config = {}) {
 
   function hydrate(session) {
     if (store === undefined || session === undefined) return Promise.resolve(true)
-    if (disposedSessions.has(session) || storageFaults.has(String(session.id))) return Promise.resolve(false)
+    const key = String(session.id)
+    // A save failure leaves the already-loaded state in place and stays
+    // poisoned; a load failure removed the loaded marker and may be retried.
+    if (disposedSessions.has(session) || (storageFaults.has(key) && loaded.has(session))) {
+      return Promise.resolve(false)
+    }
     let ready = loaded.get(session)
     if (ready === undefined) {
-      ready = store.load(String(session.id)).then((snapshot) => {
+      ready = store.load(key).then((snapshot) => {
         if (disposedSessions.has(session)) return false
+        storageFaults.delete(key)
         if (snapshot !== undefined) {
-          readAllow.set(String(session.id), snapshot.readAllow)
-          liveGrants.set(String(session.id), new Map(snapshot.grants.map(({ path, ...entry }) => [path, entry])))
+          readAllow.set(key, snapshot.readAllow)
+          liveGrants.set(key, new Map(snapshot.grants.map(({ path, ...entry }) => [path, entry])))
         }
         return true
       }).catch(() => {
-        const key = String(session.id)
         storageFaults.add(key)
         liveGrants.delete(key)
-        readAllow.set(key, [])
+        readAllow.delete(key)
+        loaded.delete(session)
         return false
       })
       loaded.set(session, ready)
@@ -610,14 +674,15 @@ export function apply(ctx, config = {}) {
     const out = new Map()
     for (const [name, definition] of Object.entries(source)) {
       if (!isLevel(definition?.level)) continue
+      const fallbackScope = definition.level === 'full' ? 'anywhere' : 'workspace'
       out.set(name, {
         name,
         preset: typeof definition.preset === 'string' ? definition.preset : undefined,
         level: definition.level,
         label: typeof definition.label === 'string' ? definition.label : name,
         description: typeof definition.description === 'string' ? definition.description : undefined,
-        readScope: scopeOf(definition.readScope, 'workspace'),
-        writeScope: scopeOf(definition.writeScope, 'workspace'),
+        readScope: scopeOf(definition.readScope, fallbackScope),
+        writeScope: scopeOf(definition.writeScope, fallbackScope),
       })
     }
     return out
@@ -943,7 +1008,7 @@ export function apply(ctx, config = {}) {
    * @returns the path without trailing separators.
    */
   function canonicalPath(path) {
-    return path.replace(/[\\/]+$/, '') || path
+    return trimTrailingPathSeparators(path)
   }
 
   /**
@@ -960,7 +1025,7 @@ export function apply(ctx, config = {}) {
       // A configured or typed entry says nothing about being a directory; a
       // trailing separator is the one signal the text carries.
       row.read = true
-      row.directory = row.directory === true || /[\\/]$/.test(path)
+      row.directory = row.directory === true || endsWithPathSeparator(path)
       rows.set(key, row)
     }
     for (const [path, entry] of grantEntriesOf(session)) {
@@ -1193,14 +1258,15 @@ export function apply(ctx, config = {}) {
    * @param detail - what the call is trying to do, shown in the dialog.
    * @param directories - the directories the answer would cover.
    * @param signal - the tool call's cancellation signal.
+   * @param reason - the model's reason for this request, shown in the dialog.
    * @returns `allow-once`, `allow-always`, `deny`, or `unavailable`.
    */
-  async function askAuthorization(session, agent, kind, detail, directories, signal) {
+  async function askAuthorization(session, agent, kind, detail, directories, signal, reason) {
     const key = String(session.id)
     const previous = askQueues.get(key) ?? Promise.resolve()
     const queued = previous.then(
-      () => runDialog(session, agent, kind, detail, directories, signal),
-      () => runDialog(session, agent, kind, detail, directories, signal),
+      () => runDialog(session, agent, kind, detail, directories, signal, reason),
+      () => runDialog(session, agent, kind, detail, directories, signal, reason),
     )
     askQueues.set(key, queued.then(() => undefined, () => undefined))
     return queued
@@ -1214,11 +1280,15 @@ export function apply(ctx, config = {}) {
    * @param detail - the operation description.
    * @param dirs - the directories the answer would cover.
    * @param signal - cancellation signal.
+   * @param reason - the model's reason for this request.
    * @returns the authorization outcome.
    */
-  async function runDialog(session, agent, kind, detail, dirs, signal) {
+  async function runDialog(session, agent, kind, detail, dirs, signal, reason) {
     const questionId = grantQuestionId(questionPrefix, kind, dirs)
     const action = kind === 'write' ? '修改' : '访问'
+    const reasonDetail = typeof reason === 'string' && reason !== ''
+      ? `${detail}\n\n**申请理由**\n\n${literalLine(reason)}`
+      : detail
     try {
       const answer = await ctx.userQuestions.ask({
         agent,
@@ -1227,7 +1297,7 @@ export function apply(ctx, config = {}) {
           id: questionId,
           header: kind === 'write' ? '请求修改授权' : '请求访问授权',
           question: `模型请求${action}工作区之外的文件，是否允许？`,
-          detail: store === undefined ? `${detail}\n\n额外授权仅在本次运行内有效，重启后不保留。` : detail,
+          detail: store === undefined ? `${reasonDetail}\n\n额外授权仅在本次运行内有效，重启后不保留。` : reasonDetail,
           options: DIALOG_OPTIONS.map((option) => ({
             label: typeof option.label === 'function' ? option.label(kind) : option.label,
             description: typeof option.description === 'function' ? option.description(kind, dirs) : option.description,
@@ -1261,6 +1331,10 @@ export function apply(ctx, config = {}) {
    */
   function refusal(kind, detail, cause, preset) {
     const family = kind === 'write' ? '修改' : '访问'
+    if (cause === 'reason-required') {
+      const reasonKind = kind === 'write' ? 'write' : 'read'
+      return `[access: 缺少申请理由] 已拒绝${family} ${detail}。请先调用 request_access 工具，提交 kind="${reasonKind}" 和 reason（说明为什么当前目标必须访问这个路径、为什么不可替代），再重新发起本次访问；不要跳过理由直接重试。`
+    }
     if (cause === 'level-none') {
       return `[access: 当前为“无权限”级别，访问和修改都被禁止] 已拒绝${family} ${detail}。请让用户在输入框的权限选择中切换级别后再试。`
     }
@@ -1312,6 +1386,75 @@ export function apply(ctx, config = {}) {
     const allowed = dirs.map((dir) => displayPath(dir)).join('、')
     const offending = paths.map((path) => displayPath(path)).join('、')
     return `[access: 越界写入] 已拒绝修改 ${detail}：${offending} 不在这次派发声明的写入范围内（${allowed}）。请只修改任务声明过的路径；确实需要更多路径时，先向用户说明并由主 agent 重新拆分、重新派发。`
+  }
+
+  /**
+   * Consume one pending model-supplied reason for an authorization dialog.
+   * @param agent - the calling agent.
+   * @param kind - the family being requested.
+   * @returns the next reason, or `undefined` when the model did not submit one.
+   */
+  function takeAccessReason(agent, kind) {
+    if (agent === undefined) return undefined
+    const tickets = accessReasons.get(agent)
+    const reason = tickets?.[kind]?.shift()
+    if (tickets !== undefined && tickets.read.length === 0 && tickets.write.length === 0) {
+      accessReasons.delete(agent)
+    }
+    return reason
+  }
+
+  let requestAccessAvailable = false
+  if (typeof ctx.tools?.register === 'function') {
+    ctx.tools.register({
+      name: 'request_access',
+      description: '访问或修改工作区外的路径之前，如果这次操作会弹出授权页，必须先调用本工具提交给用户看的申请理由。'
+        + '如果当前权限或已授予路径已经直接放行，不要调用。每次可能需要授权的越界访问前都要按对应 kind 调用一次；'
+        + '一条理由只对下一次同类型的授权弹窗生效。没有提交理由的越界访问会被拒绝。',
+      parameters: {
+        type: 'object',
+        properties: {
+          kind: {
+            type: 'string',
+            enum: ['read', 'write'],
+            description: '申请类型：read 表示读取，write 表示修改。',
+          },
+          reason: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 500,
+            description: '给用户看的申请理由：说明为什么当前目标必须访问或修改这个工作区外路径、为什么不可替代，使用用户当前的语言，尽量一句话说明。',
+          },
+        },
+        required: ['kind', 'reason'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: { type: 'string' },
+        render: (_args, value) => [{ type: 'text', text: String(value) }],
+      },
+      execute: async (args, exec) => {
+        const kind = args?.kind
+        const reason = typeof args?.reason === 'string' ? args.reason.trim() : ''
+        if (kind !== 'read' && kind !== 'write') {
+          throw new Error('request_access: kind 必须是 read 或 write。')
+        }
+        if (reason === '') throw new Error('request_access: reason 不能为空。')
+        if (reason.length > 500) throw new Error('request_access: reason 不能超过 500 个字符。')
+        const agent = exec?.agent
+        if (agent === undefined) throw new Error('request_access: 当前没有可关联的调用者。')
+        let tickets = accessReasons.get(agent)
+        if (tickets === undefined) {
+          tickets = { read: [], write: [] }
+          accessReasons.set(agent, tickets)
+        }
+        tickets[kind].push(reason)
+        return kind === 'write'
+          ? '已记录修改申请理由，将在下一次区外修改授权弹窗中显示。'
+          : '已记录读取申请理由，将在下一次区外读取授权弹窗中显示。'
+      },
+    })
+    requestAccessAvailable = true
   }
 
   ctx.on('tools/pre-execute', async (exec, next) => {
@@ -1399,9 +1542,15 @@ export function apply(ctx, config = {}) {
       if (side.grantedBy.length > 0) continue
       if (side.outside.length > 0) {
         if (scope === 'anywhere') continue
+        // Hosts without a tool registry keep the pre-1.7 prompt flow; when the
+        // tool exists, a dialog cannot be opened without its submitted reason.
+        const reason = requestAccessAvailable ? takeAccessReason(exec.agent, side.kind) : ''
+        if (requestAccessAvailable && reason === undefined) {
+          return { kind: 'deny', reason: refusal(side.kind, detail, 'reason-required') }
+        }
         const dirs = grantTargetsOf(side.kind, side.outside, operation)
         const explanation = describeAuthorization(exec.name, classified, side)
-        const outcome = await askAuthorization(session, exec.agent, side.kind, explanation, dirs, exec.signal)
+        const outcome = await askAuthorization(session, exec.agent, side.kind, explanation, dirs, exec.signal, reason)
         if (outcome === 'allow-once' || outcome === 'allow-always') {
           // The dialog is asynchronous, and the user may have narrowed the level
           // while it was open. A `deny` level reached afterwards refuses the call
@@ -1840,6 +1989,7 @@ export function apply(ctx, config = {}) {
       writeScope === 'none' ? '即使某路径可读取，也不要读取与当前目标无关的内容；不要尝试写入或用工具调用触发写权限请求。确实需要修改时，说明原因，由用户决定是否调整档位。' : '',
       asks ? (granted.length === 0 ? '本对话尚未授予任何额外路径。' : `本对话已授予的额外路径：${briefList(granted)}。`) : '',
       asks ? '读取与修改分开授权：越界操作会暂停并向用户弹出授权页，用户可选择“不允许”“仅一次”或“该对话中总是允许这个目录”（记入额外路径列表，可随时撤销）。' : '',
+      asks ? '需要区外授权时，先调用 request_access 工具提交申请理由：kind（read 或 write）和 reason（为什么当前目标必须访问该路径、为什么不可替代）；授权弹窗会显示该理由，缺少理由的越界访问会被拒绝。' : '',
       asks ? '写权限包含读权限：授权修改一个目录后，读取该目录里的文件不再单独询问。' : '',
       asks ? `命令按真实路径判断：只要涉及的路径都在工作区或临时目录（${TEMP_AREA.join('、')}）内就不会弹授权页，管道、重定向、循环、变量赋值、就地修改和 heredoc 本身都不触发授权。` : '',
       readScope === 'workspace' ? '命令行里读不出路径的脚本或未知程序，按它所在的工作目录判断：工作目录在工作区内就放行，在工作区外会先询问用户。' : '',

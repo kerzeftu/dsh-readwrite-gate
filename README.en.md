@@ -24,6 +24,7 @@ Under either workspace preset, writes outside the permitted scope also trigger a
 
 Approval prompts offer three choices: **Deny**, **Allow once**, and **Always allow access/modification in this conversation**.
 
+- Before an out-of-scope access that may prompt for approval, the model submits a reason with the `request_access` tool. The reason is shown in the approval prompt, and out-of-scope access without a reason is denied. The tool itself grants no permission.
 - Read approval does not automatically grant write access.
 - Persistent approval usually covers the file's containing directory, not just the individual file. It applies to the contents of that directory. Check the path shown in the prompt before approving.
 - The extra file permissions panel has separate read and write sections. Writable paths also appear in the read section. Removing a path from the read section revokes both read and write access; removing it from the write section revokes only write access.

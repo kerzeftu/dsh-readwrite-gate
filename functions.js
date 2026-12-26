@@ -146,17 +146,34 @@ const SCRIPT_HOSTS = new Set([
 /** Flags whose argument is inline code rather than a file. */
 const CODE_FLAGS = ['-e', '-c', '--eval', '-E', '-p', '-r', '--exec']
 
-/** `git` subcommands that write to the work tree, the index, or the repository. */
-const GIT_WRITE_SUBCOMMANDS = new Set([
-  'add', 'am', 'apply', 'checkout', 'cherry-pick', 'clean', 'commit', 'config',
-  'init', 'merge', 'mv', 'pull', 'push', 'rebase', 'reset', 'restore', 'revert',
-  'rm', 'stash', 'switch', 'tag', 'update-index', 'worktree',
+/** `git` subcommands whose arguments only inspect the repository and its objects. */
+const GIT_READ_ONLY_SUBCOMMANDS = new Set([
+  'blame', 'cat-file', 'check-ignore', 'diff', 'diff-files', 'diff-index',
+  'diff-tree', 'for-each-ref', 'fsck', 'grep', 'help', 'log', 'ls-files',
+  'ls-remote', 'ls-tree', 'merge-base', 'name-rev', 'range-diff', 'rev-list',
+  'rev-parse', 'shortlog', 'show', 'show-branch', 'show-index', 'show-ref',
+  'status', 'verify-commit', 'verify-tag', 'var', 'whatchanged',
 ])
 
-/** Package-manager subcommands that fetch, link, publish, or otherwise write. */
-const PACKAGE_WRITE_SUBCOMMANDS = new Set([
-  'add', 'i', 'install', 'ci', 'publish', 'link', 'remove', 'rm', 'uninstall',
-  'up', 'update', 'upgrade', 'dedupe', 'prune', 'create', 'init', 'exec', 'dlx',
+/**
+ * Package-manager subcommands that only inspect installed packages or the
+ * registry. Everything else (including scripts, installs, and unknown
+ * subcommands) can execute project code or change the installation tree.
+ */
+const PACKAGE_READ_ONLY_SUBCOMMANDS = new Set([
+  'npm:ls', 'npm:list', 'npm:ll', 'npm:la', 'npm:view', 'npm:info', 'npm:show',
+  'npm:search', 'npm:outdated', 'npm:why', 'npm:explain', 'npm:help', 'npm:prefix',
+  'npm:root', 'npm:bin', 'npm:query', 'npm:repo', 'npm:version', 'npm:pkg',
+  'pnpm:list', 'pnpm:ls', 'pnpm:ll', 'pnpm:la', 'pnpm:view', 'pnpm:info',
+  'pnpm:search', 'pnpm:outdated', 'pnpm:why', 'pnpm:help', 'pnpm:root',
+  'pnpm:bin',
+  'yarn:list', 'yarn:info', 'yarn:why', 'yarn:outdated',
+  'yarn:help', 'yarn:bin', 'yarn:root',
+  'cargo:metadata', 'cargo:search', 'cargo:tree', 'cargo:version', 'cargo:help',
+  'cargo:locate-project', 'cargo:pkgid', 'cargo:verify-project',
+  'go:env', 'go:version', 'go:help', 'go:doc', 'go:list',
+  'pip:list', 'pip:show', 'pip:freeze', 'pip:check', 'pip:debug', 'pip:help',
+  'pip3:list', 'pip3:show', 'pip3:freeze', 'pip3:check', 'pip3:debug', 'pip3:help',
 ])
 
 /** Predicates whose own argument is a pattern or a value, never a search root. */
@@ -893,22 +910,43 @@ function runCommand(tokens, state, bodies = []) {
     return
   }
   if (exe === 'git') {
-    const subcommand = positionalAfterOptions(args, ['-C', '--git-dir', '--work-tree', '-c', '--namespace', '--exec-path'])
+    const positionals = positionalsAfterOptions(args, ['-C', '--git-dir', '--work-tree', '-c', '--namespace', '--exec-path'])
+    const subcommand = baseName(positionals[0] ?? '')
     const repo = optionValue(args, ['-C', '--git-dir', '--work-tree'])
-    if (subcommand === '' || GIT_WRITE_SUBCOMMANDS.has(subcommand)) {
+    const infoOnly = positionals.length === 0
+      && args.some((token) => ['--version', '--help', '-h'].includes(token.value))
+    if (!infoOnly && !GIT_READ_ONLY_SUBCOMMANDS.has(subcommand)) {
       state.mayWrite = true
       state.write.push(repo !== undefined ? repo : literalCwd(state))
     } else {
+      const output = optionValue(args, ['--output'])
+      if (output !== undefined && output !== '-') {
+        state.mayWrite = true
+        state.write.push(output === '' ? literalCwd(state) : output)
+      }
       for (const token of args) recordWord(token, 'read', state)
     }
     return
   }
-  if (['npm', 'pnpm', 'yarn', 'bun', 'npx', 'cargo', 'go', 'pip', 'pip3'].includes(exe)) {
-    const subcommand = positionalAfterOptions(args, ['--prefix', '-C', '--dir', '--registry', '--tag', '--filter'])
-    if (subcommand === '' || PACKAGE_WRITE_SUBCOMMANDS.has(subcommand) || exe === 'npx') {
+  if (['npm', 'pnpm', 'yarn', 'npx', 'cargo', 'go', 'pip', 'pip3'].includes(exe)) {
+    const valueOptions = ['--prefix', '-C', '--dir', '--registry', '--tag', '--filter']
+    const positionals = positionalsAfterOptions(args, valueOptions)
+    const subcommand = baseName(positionals[0] ?? '')
+    const infoOnly = positionals.length === 0
+      && args.some((token) => ['--version', '-v', '--help', '-h'].includes(token.value))
+    const readOnly = infoOnly || (
+      PACKAGE_READ_ONLY_SUBCOMMANDS.has(`${exe}:${subcommand}`)
+      && !(exe === 'npm' && subcommand === 'pkg' && positionals[1] !== 'get')
+      && !(exe === 'npm' && subcommand === 'version' && positionals.length > 1)
+    )
+    if (!readOnly) {
       const prefix = optionValue(args, ['--prefix', '-C', '--dir'])
+      const target = prefix !== undefined ? prefix : literalCwd(state)
       state.mayWrite = true
-      state.write.push(prefix !== undefined ? prefix : literalCwd(state))
+      state.write.push(target)
+      state.opaque = true
+      state.reasons.add('package-script')
+      state.targetDirs.add(target)
     }
     return
   }
@@ -1007,6 +1045,19 @@ function positionalAfterOptions(args, valueOptions) {
     return baseName(value)
   }
   return ''
+}
+
+/** Every non-option argument after skipping the values of `valueOptions`. */
+function positionalsAfterOptions(args, valueOptions) {
+  const out = []
+  for (let index = 0; index < args.length; index += 1) {
+    const value = args[index].value
+    if (valueOptions.includes(value)) { index += 1; continue }
+    if (value.startsWith('-')) continue
+    if (isAssignment(args[index])) continue
+    out.push(value)
+  }
+  return out
 }
 
 /** Apply one executable's write rule to its arguments. */
@@ -1527,16 +1578,27 @@ export function decideSide(input) {
  * top-level entry stays itself: its parent is the filesystem root, and granting
  * that is never what an answer to one file meant.
  * @param path - an absolute or resolvable path.
+ * @param options - `windows` selects Windows separators; detected from the
+ *   path text when omitted.
  * @returns the directory text.
  */
-export function directoryOf(path) {
+export function directoryOf(path, options = {}) {
   if (typeof path !== 'string') return path
-  const trimmed = path.replace(/[\\/]+$/, '')
+  const windows = typeof options.windows === 'boolean'
+    ? options.windows
+    : /^[A-Za-z]:[\\/]/.test(path) || path.startsWith('\\\\') || (!path.startsWith('/') && path.includes('\\'))
+  const trimSeparators = windows ? /[\\/]+$/ : /\/+$/
+  const trimmed = path.replace(trimSeparators, '')
+  const trailingSeparator = windows ? /[\\/]$/.test(path) : path.endsWith('/')
   if (trimmed === '') return '/'
-  if (trimmed === '/' || /^[A-Za-z]:$/.test(trimmed) || trimmed === '.' || trimmed === '..') return trimmed
+  if (trimmed === '/') return '/'
+  if (/^[A-Za-z]:$/.test(trimmed)) return trailingSeparator ? `${trimmed}${windows ? '\\' : '/'}` : trimmed
+  if (trimmed === '.' || trimmed === '..') return trimmed
   // A trailing separator says the path itself is a directory.
-  if (path.endsWith('/') || path.endsWith('\\')) return trimmed
-  const cut = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
+  if (trailingSeparator) return trimmed
+  const cut = windows
+    ? Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
+    : trimmed.lastIndexOf('/')
   if (cut === -1) return '.'
   if (cut === 0) return trimmed
   const parent = trimmed.slice(0, cut)
