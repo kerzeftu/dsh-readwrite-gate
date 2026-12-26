@@ -738,6 +738,56 @@ export function apply(ctx, config = {}) {
     }
   }
 
+  /** The agent preset that pairs with a session that can access nothing. */
+  const NO_ACCESS_AGENT_PRESET = 'chat'
+  /** Sessions that already have a deferred no-access default queued. */
+  const chatDefaults = new WeakSet()
+
+  /**
+   * Make Chat the default agent preset for a new session in no-access mode.
+   *
+   * The check is deferred past the permission write, so it reads the preset the
+   * session actually resolved to and never races the catalog update. The agent
+   * preset service owns when a selection is legal: a session that has already
+   * started refuses the switch (`agent-preset/locked`), which is expected and
+   * leaves that session on its recorded composition. Delegated sessions are
+   * skipped because their preset belongs to the dispatching task, not to the
+   * conversation's permission seat.
+   * @param session - the session whose permission just changed or was pinned.
+   */
+  function scheduleChatDefault(session) {
+    try {
+      if (session === undefined || session === null) return
+      if (session.header?.origin === 'subagent') return
+      if (chatDefaults.has(session)) return
+      const registry = typeof ctx.get === 'function' ? ctx.get('agentPresets') : undefined
+      if (registry === undefined || typeof registry.select !== 'function') return
+      chatDefaults.add(session)
+      queueMicrotask(async () => {
+        chatDefaults.delete(session)
+        try {
+          if (disposedSessions.has(session)) return
+          if (resolveLevel(session).level !== 'none') return
+          // An unreadable permission projection is not an explicit no-access
+          // session; never guess a default from a missing value.
+          if (currentPreset(session) === undefined) return
+          const agents = typeof ctx.get === 'function' ? ctx.get('agents') : undefined
+          const agent = agents?.get?.(session.id)
+          if (agent === undefined || agent.session !== session) return
+          if (typeof registry.presetForSession === 'function'
+            && registry.presetForSession(session) === NO_ACCESS_AGENT_PRESET) return
+          await registry.select(agent, NO_ACCESS_AGENT_PRESET)
+        } catch {
+          // Chat may be absent or the session may already be locked. The
+          // permission switch stays valid; Chat is only a default while the
+          // session has not started.
+        }
+      })
+    } catch {
+      // Choosing a default agent preset must never block a permission change.
+    }
+  }
+
   /**
    * Resolve the access level that applies to one session.
    *
@@ -1089,6 +1139,10 @@ export function apply(ctx, config = {}) {
   // in time for that call, without an extra remote action.
   ctx.on('session/event', (session, event) => {
     try {
+      if (event?.type === 'permission/preset') {
+        scheduleChatDefault(session)
+        return
+      }
       if (event?.type !== 'user/message') return
       const paths = referencePathsOf(event.data)
       if (paths.length > 0) addReadReferences(session, paths)
@@ -2004,6 +2058,7 @@ export function apply(ctx, config = {}) {
   function attachAgent(agent) {
     const session = agent?.session
     if (session === undefined) return
+    scheduleChatDefault(session)
     agent.ctx.effect(() => {
       const dispose = agent.ctx.systemPrompt.section({
         name: 'access:permission-level',

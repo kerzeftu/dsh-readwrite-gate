@@ -15,6 +15,7 @@ const suites = [
   'check-visual.mjs',
   'check-seat.mjs',
   'check-gate.mjs',
+  'check-chat-default.mjs',
   'check-paths.mjs',
   'check-references.mjs',
   'check-grant-storage.mjs',

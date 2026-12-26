@@ -20,6 +20,8 @@ Choose a preset from the permission menu in the input area. Additional access ca
 
 Under either workspace preset, writes outside the permitted scope also trigger an approval prompt. Approval does not override the DSH sandbox or grant the ability to write outside its allowed scope.
 
+Under **No access**, a new session that has not started yet automatically selects the Chat agent preset. Sessions that have already started keep their preset, and delegated child sessions follow the dispatching task. Other permission presets never switch the agent preset automatically.
+
 ## Granting and revoking access
 
 Approval prompts offer three choices: **Deny**, **Allow once**, and **Always allow access/modification in this conversation**.
