@@ -62,7 +62,7 @@ levels:
 实际生效的五项：`no-access`（level none）、`workspace-edit`（preset `workspace-access`）、
 `read-only-access`（preset `read-only`）、`workspace-write-access`（preset `workspace-write`）、`full-access`。
 完整语义见 [levels-and-scopes.md](levels-and-scopes.md)。
-在 `no-access` 对应的级别 `none` 下，新建且尚未开始的会话还会自动切换到宿主提供的 Chat 代理预设；已开始的会话不受影响。说明见 [levels-and-scopes.md](levels-and-scopes.md#无权限档的默认代理预设)。
+在 `no-access` 对应的级别 `none` 下，新建且尚未开始的会话会自动切换到宿主提供的 Chat 代理预设；从无权限切回其他档位时，尚未开始的会话会自动恢复进入无权限前的代理预设（无记录时使用部署默认预设），且不覆盖用户期间的手动选择。已开始的会话受宿主锁定，不受影响。说明见 [levels-and-scopes.md](levels-and-scopes.md#无权限档的默认代理预设)。
 
 插件自带的补丁还把宿主 `0.2.2-rc.5` 的 `auto`（自动审查）映射到 `full-access`，`custom` 不映射（未映射的预设一律拒绝）。
 要改变自动审查档的落点，在 profile 里覆盖 `readwrite-gate` 的 `presetLevels` 即可。

@@ -1,9 +1,11 @@
 /**
  * Host-side tests for the no-access default: a session that resolves to the
  * `none` level chooses the Chat agent preset while its preset is still
- * selectable. The permission switch keeps its own result; the default never
- * overrides a started session, a subagent's own composition, or a session whose
- * deployment has no agent-preset service.
+ * selectable, and restores its previous (or deployment-default) preset when the
+ * permission leaves no-access again. The permission switch keeps its own
+ * result; the default never overrides a started session, a user's later preset
+ * choice, a subagent's own composition, or a session whose deployment has no
+ * agent-preset service.
  */
 import assert from 'node:assert/strict'
 import { apply } from '../index.js'
@@ -14,7 +16,7 @@ const levels = {
   'workspace-edit': { preset: 'workspace-access', level: 'workspace', readScope: 'workspace', writeScope: 'workspace', label: '工作区内读写' },
 }
 
-function fixture({ preset = 'workspace-access', current, select, presetForSession, agentPresets = true, agents } = {}) {
+function fixture({ preset = 'workspace-access', current, select, presetForSession, composedPreset, defaultId, agentPresets = true, agents } = {}) {
   const handlers = new Map()
   const sessions = new Map()
   const calls = { select: [], ask: 0 }
@@ -25,6 +27,8 @@ function fixture({ preset = 'workspace-access', current, select, presetForSessio
       return id
     },
     ...(presetForSession === undefined ? {} : { presetForSession }),
+    ...(composedPreset === undefined ? {} : { composedPreset }),
+    ...(defaultId === undefined ? {} : { defaultId }),
   }
   const agentRegistry = {
     get: (id) => {
@@ -185,5 +189,186 @@ function fixture({ preset = 'workspace-access', current, select, presetForSessio
   f.permission(session, 'no-access')
   await flush()
   assert.equal(f.calls.select.length, 2, 'a later event retries a default that failed')
+}
+// Leaving no-access restores the agent preset that was selected before Chat.
+{
+  const permission = { preset: 'workspace-access' }
+  const selection = { recorded: 'standard' }
+  const f = fixture({
+    current: () => permission.preset,
+    presetForSession: () => selection.recorded,
+    select: async (agent, id) => { selection.recorded = id; return id },
+  })
+  const session = f.add('r1')
+  permission.preset = 'no-access'
+  f.permission(session, 'no-access')
+  await flush()
+  assert.deepEqual(f.calls.select, [{ agentId: 'r1', id: 'chat' }], 'no-access defaults to Chat')
+  permission.preset = 'workspace-access'
+  f.permission(session, 'workspace-access')
+  await flush()
+  assert.deepEqual(f.calls.select, [
+    { agentId: 'r1', id: 'chat' },
+    { agentId: 'r1', id: 'standard' },
+  ], 'leaving no-access restores the previous agent preset')
+  assert.equal(selection.recorded, 'standard', 'the restored preset is committed')
+}
+// A fresh no-access session has no recorded selection; restoring falls back to
+// the deployment default preset.
+{
+  const permission = { preset: 'no-access' }
+  const selection = { recorded: null }
+  const f = fixture({
+    current: () => permission.preset,
+    presetForSession: () => selection.recorded,
+    defaultId: 'standard',
+    select: async (agent, id) => { selection.recorded = id; return id },
+  })
+  const session = { id: 'r2', header: {}, snapshotEvents: () => [] }
+  f.emit('agent/created', { agent: f.agentFor(session) })
+  await flush()
+  assert.deepEqual(f.calls.select, [{ agentId: 'r2', id: 'chat' }], 'a new no-access session defaults to Chat')
+  permission.preset = 'workspace-access'
+  f.permission(session, 'workspace-access')
+  await flush()
+  assert.deepEqual(f.calls.select, [
+    { agentId: 'r2', id: 'chat' },
+    { agentId: 'r2', id: 'standard' },
+  ], 'leaving no-access restores the deployment default when no preset was recorded')
+  assert.equal(selection.recorded, 'standard')
+}
+// The live composed preset is the original default even before the session
+// has recorded a selection; it wins over defaultId.
+{
+  const permission = { preset: 'workspace-access' }
+  const state = { recorded: null, composed: 'standard' }
+  const f = fixture({
+    current: () => permission.preset,
+    presetForSession: () => state.recorded,
+    composedPreset: () => state.composed,
+    defaultId: 'fallback',
+    select: async (agent, id) => { state.recorded = id; state.composed = id; return id },
+  })
+  const session = f.add('r3')
+  permission.preset = 'no-access'
+  f.permission(session, 'no-access')
+  await flush()
+  permission.preset = 'workspace-access'
+  f.permission(session, 'workspace-access')
+  await flush()
+  assert.deepEqual(f.calls.select, [
+    { agentId: 'r3', id: 'chat' },
+    { agentId: 'r3', id: 'standard' },
+  ], 'a composed preset is the original default before it is recorded')
+}
+// A preset the user chooses while in no-access is not replaced on the way out.
+{
+  const permission = { preset: 'workspace-access' }
+  const selection = { recorded: 'standard' }
+  const f = fixture({
+    current: () => permission.preset,
+    presetForSession: () => selection.recorded,
+    select: async (agent, id) => { selection.recorded = id; return id },
+  })
+  const session = f.add('r4')
+  permission.preset = 'no-access'
+  f.permission(session, 'no-access')
+  await flush()
+  selection.recorded = 'plan'
+  permission.preset = 'workspace-access'
+  f.permission(session, 'workspace-access')
+  await flush()
+  assert.deepEqual(f.calls.select, [{ agentId: 'r4', id: 'chat' }], 'a user selection made in no-access is kept')
+  assert.equal(selection.recorded, 'plan')
+}
+// A started session refuses the restore; the refusal stays contained and the
+// permission switch keeps its result.
+{
+  const permission = { preset: 'workspace-access' }
+  const selection = { recorded: 'standard' }
+  const f = fixture({
+    current: () => permission.preset,
+    presetForSession: () => selection.recorded,
+    select: async (agent, id) => {
+      if (id === 'standard') throw new Error('agent-preset/locked')
+      selection.recorded = id
+      return id
+    },
+  })
+  const session = f.add('r5')
+  permission.preset = 'no-access'
+  f.permission(session, 'no-access')
+  await flush()
+  permission.preset = 'workspace-access'
+  assert.doesNotThrow(() => f.permission(session, 'workspace-access'))
+  await flush()
+  assert.deepEqual(f.calls.select, [
+    { agentId: 'r5', id: 'chat' },
+    { agentId: 'r5', id: 'standard' },
+  ], 'the restore is attempted and its lock refusal is swallowed')
+  assert.equal(selection.recorded, 'chat', 'a locked session stays on Chat')
+}
+// If the permission leaves no-access while the Chat selection is still
+// pending, the follow-up reconciliation restores the original preset once the
+// first switch settles.
+{
+  const permission = { preset: 'workspace-access' }
+  const selection = { recorded: 'standard' }
+  let releaseChat
+  const chatGate = new Promise((resolve) => { releaseChat = resolve })
+  const f = fixture({
+    current: () => permission.preset,
+    presetForSession: () => selection.recorded,
+    select: async (agent, id) => {
+      if (id === 'chat') await chatGate
+      selection.recorded = id
+      return id
+    },
+  })
+  const session = f.add('r6')
+  permission.preset = 'no-access'
+  f.permission(session, 'no-access')
+  await flush()
+  permission.preset = 'workspace-access'
+  f.permission(session, 'workspace-access')
+  await flush()
+  releaseChat()
+  await flush()
+  assert.deepEqual(f.calls.select, [
+    { agentId: 'r6', id: 'chat' },
+    { agentId: 'r6', id: 'standard' },
+  ], 'a pending Chat switch is followed by the restore')
+  assert.equal(selection.recorded, 'standard')
+}
+// A later no-access permission event adopts a manual preset choice as the new
+// restore target before reapplying Chat.
+{
+  const permission = { preset: 'workspace-access' }
+  const selection = { recorded: 'standard' }
+  const f = fixture({
+    current: () => permission.preset,
+    presetForSession: () => selection.recorded,
+    select: async (agent, id) => { selection.recorded = id; return id },
+  })
+  const session = f.add('r7')
+  permission.preset = 'no-access'
+  f.permission(session, 'no-access')
+  await flush()
+  selection.recorded = 'plan'
+  f.permission(session, 'no-access')
+  await flush()
+  assert.deepEqual(f.calls.select, [
+    { agentId: 'r7', id: 'chat' },
+    { agentId: 'r7', id: 'chat' },
+  ], 'Chat is reapplied after a manual preset choice')
+  permission.preset = 'workspace-access'
+  f.permission(session, 'workspace-access')
+  await flush()
+  assert.deepEqual(f.calls.select, [
+    { agentId: 'r7', id: 'chat' },
+    { agentId: 'r7', id: 'chat' },
+    { agentId: 'r7', id: 'plan' },
+  ], 'the latest manual choice is restored')
+  assert.equal(selection.recorded, 'plan')
 }
 console.log('chat default: ALL PASS')
